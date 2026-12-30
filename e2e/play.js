@@ -184,6 +184,7 @@ async function checkEditor() {
   await host.waitForTimeout(1000);
   await shot(host, 'host-sign-in');
   await signIn(host);
+  await host.waitForTimeout(1500); // Let the 3D mark finish leaving the stage.
   await shot(host, 'host-quiz-list');
 
   // Editor: add by hand, bulk paste, reorder, and check it survives a refresh.

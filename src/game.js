@@ -51,6 +51,7 @@ export class Game {
       name,
       order: this.joinCount++,
       connected: true,
+      leftAt: null,
       // A player who joins while a question is open can still answer it.
       firstIndex: this.phase === 'intro' || this.phase === 'answering' ? this.index : this.index + 1,
       ...freshScore(),
@@ -72,10 +73,9 @@ export class Game {
     player.connected = connected;
     this.#touch();
     this.onChange('host');
-    // Give someone who is only refreshing a moment to come back before closing without them.
-    if (!connected && this.phase === 'answering' && this.#everyoneAnswered()) {
-      this.clock.clearTimeout(this.graceTimer);
-      this.graceTimer = this.clock.setTimeout(() => this.#closeIfEveryoneAnswered(), DISCONNECT_GRACE_MS);
+    if (!connected) {
+      player.leftAt = this.clock.now();
+      this.#closeIfEveryoneAnswered();
     }
   }
 
@@ -191,13 +191,19 @@ export class Game {
     this.onChange('all');
   }
 
-  #everyoneAnswered() {
-    const connected = [...this.players.values()].filter((player) => player.connected);
-    return connected.length > 0 && connected.every((player) => player.answers.has(this.index));
-  }
-
+  /**
+   * Closes the question once everyone connected has answered. Someone who dropped out in the last
+   * few seconds may only be refreshing, so they get a moment to come back first.
+   */
   #closeIfEveryoneAnswered() {
-    if (this.phase === 'answering' && this.#everyoneAnswered()) this.#closeQuestion();
+    if (this.phase !== 'answering') return;
+    this.clock.clearTimeout(this.graceTimer);
+    const players = [...this.players.values()];
+    const missing = players.filter((player) => !player.answers.has(this.index));
+    if (!players.some((player) => player.connected) || missing.some((player) => player.connected)) return;
+    const wait = Math.max(0, ...missing.map((player) => player.leftAt + DISCONNECT_GRACE_MS - this.clock.now()));
+    if (wait > 0) this.graceTimer = this.clock.setTimeout(() => this.#closeIfEveryoneAnswered(), wait);
+    else this.#closeQuestion();
   }
 
   #enter(phase, durationMs = null, onTimeout = null) {

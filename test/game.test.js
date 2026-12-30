@@ -165,6 +165,34 @@ test('closing: ends early once everyone connected has answered, with a grace per
   assert.equal(game.phase, 'reveal');
 });
 
+test('closing: waits for a player who dropped out just before the others finished answering', () => {
+  const { game, clock, join, open, answerAfter } = makeGame([{}, {}]);
+  const [ana, ben] = ['Ana', 'Ben'].map((name) => join(name).player);
+  open();
+  game.setConnected(ben.id, false);
+  answerAfter(1000, ana, 0);
+  assert.equal(game.phase, 'answering', 'Ben left 1 second ago and may be on the way back');
+  clock.tick(1500);
+  game.setConnected(ben.id, true);
+  clock.tick(2000);
+  assert.equal(game.phase, 'answering', 'Ben is back in time');
+  answerAfter(0, ben, 0);
+  assert.equal(game.phase, 'reveal');
+  assert.equal(ben.score, 775);
+});
+
+test('closing: a player who stays away is only waited for once', () => {
+  const { game, clock, join, open, answerAfter } = makeGame([{}]);
+  const [ana, ben] = ['Ana', 'Ben'].map((name) => join(name).player);
+  open();
+  game.setConnected(ben.id, false);
+  answerAfter(1000, ana, 0);
+  clock.tick(1999);
+  assert.equal(game.phase, 'answering');
+  clock.tick(1);
+  assert.equal(game.phase, 'reveal', '3 seconds after Ben left, not after Ana answered');
+});
+
 test('host controls: full phase order, and a double click cannot skip a screen', () => {
   const { game, clock, join, go } = makeGame([{}, {}]);
   assert.match(go('start').error, /at least one player/);

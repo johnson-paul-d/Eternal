@@ -3,10 +3,10 @@
 //   npm run simulate -- --url https://... against a deployed copy (asks for the host password)
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { io as connect } from 'socket.io-client';
 import { sampleQuiz } from '../public/js/sample-quiz.js';
+import { askPassword } from './ask-password.js';
 
 const PLAYERS = 40;
 const REJOINERS = 5;
@@ -14,6 +14,7 @@ const SKIPPED = 7; // The host presses Skip on this question.
 const TIMED_OUT = 9; // Two players never answer this one, so the clock has to run out.
 const DROP_AT = 4; // Five players lose their connection during this question.
 const READING_MS = 4000;
+const PROMPT = 'Type your host password, then press Enter: ';
 
 const { values: args } = parseArgs({ options: { url: { type: 'string' } } });
 const quiz = sampleQuiz;
@@ -41,16 +42,9 @@ function expectedPoints(question, choice, responseMs) {
   return Math.round(1000 * share) * (question.double ? 2 : 1);
 }
 
-function askPassword() {
-  return new Promise((resolve) => {
-    const prompt = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    prompt.question('Host password (nothing will show as you type): ', (answer) => { prompt.close(); console.log(); resolve(answer); });
-    prompt._writeToOutput = () => {};
-  });
-}
-
 class Client {
-  constructor(url) {
+  constructor(url, label = 'The host') {
+    this.label = label;
     this.socket = connect(url, { forceNew: true, reconnection: true, timeout: 90_000 });
     this.waiting = [];
     this.socket.on('state', (state) => this.receive(state));
@@ -64,7 +58,13 @@ class Client {
   }
   waitFor(test) {
     if (this.state && test(this.state)) return Promise.resolve(this.state);
-    return new Promise((resolve) => this.waiting.push({ test, resolve }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const at = this.state ? `question ${this.state.questionNumber}, ${this.state.phase}` : 'nothing received yet';
+        reject(new Error(`${this.label} waited 45 seconds for the next screen (stuck at ${at}).`));
+      }, 45_000);
+      this.waiting.push({ test, resolve: (state) => { clearTimeout(timer); resolve(state); } });
+    });
   }
   async ask(event, payload) {
     const reply = await this.socket.timeout(20_000).emitWithAck(event, payload);
@@ -84,7 +84,7 @@ class Player {
     this.connect();
   }
   connect() {
-    this.client = new Client(this.url);
+    this.client = new Client(this.url, this.name);
     this.client.onState = (state) => {
       if (state.phase === 'intro' || state.phase === 'answering') {
         check(!state.result && state.rank === undefined && !/correct|right/i.test(JSON.stringify(state).replace(JSON.stringify(state.question), '')),
@@ -97,11 +97,12 @@ class Player {
     const { client } = this;
     const sentAt = performance.now();
     const openSeenAt = client.receivedAt;
+    const startedAt = game.movedOnAt; // Read now: the host may press Skip before the reply is back.
     const reply = await client.ask('player:answer', { questionId: client.state.questionId, choice });
     if (!reply.ok) return false;
     check(reply.choice === choice, `${this.name} question ${number}: a different answer was recorded`);
     // The server's time must lie between what this player could see from both sides.
-    this.answers.set(number, { choice, atLeast: sentAt - openSeenAt, atMost: performance.now() - game.movedOnAt - READING_MS });
+    this.answers.set(number, { choice, atLeast: sentAt - openSeenAt, atMost: performance.now() - startedAt - READING_MS });
     return true;
   }
   // Called once a question is over. The result can reach the last player before their "accepted" reply.
@@ -144,8 +145,10 @@ async function main() {
   let url = args.url?.replace(/\/+$/, '').replace(/\/host$/, '');
   let password = process.env.HOST_PASSWORD;
   let server;
+  let typed = false;
   if (url) {
-    password ||= await askPassword();
+    typed = !password;
+    if (typed) password = await askPassword(PROMPT);
   } else {
     const { createApp } = await import('../src/app.js');
     password = randomBytes(12).toString('hex');
@@ -158,7 +161,11 @@ async function main() {
   log(`Connecting to ${url}`);
   const host = new Client(url);
   await host.ready();
-  const login = await host.ask('host:login', { password });
+  let login = await host.ask('host:login', { password });
+  for (let tries = 1; typed && process.stdin.isTTY && !login.ok && tries < 3; tries++) {
+    console.log(`${login.error} Try again.`);
+    login = await host.ask('host:login', { password: await askPassword(PROMPT) });
+  }
   if (!login.ok) throw new Error(`Could not sign in as host: ${login.error}`);
   const created = await host.ask('host:create', { quiz });
   if (!created.ok) throw new Error(`Could not create a game: ${created.error}`);
@@ -185,8 +192,11 @@ async function main() {
     for (let number = 1; number <= quiz.questions.length; number++) {
       const question = quiz.questions[number - 1];
       const open = (state) => state.questionNumber === number && state.phase === 'answering';
+      // On a slow line a question can close before a player is back. That counts as no answer.
+      const openOrOver = (state) => state.questionNumber > number || (state.questionNumber === number && state.phase !== 'intro');
       const closed = (state) => state.questionNumber === number && state.phase === 'reveal';
       let accepted = 0;
+      let missedOut = 0;
 
       const turns = players.map(async (player, index) => {
         // Draw the numbers first so each run is the same whatever the timing.
@@ -195,7 +205,7 @@ async function main() {
         const drops = rejoiners.includes(player);
         if (drops && number === DROP_AT + 1 && index >= 2) return; // Still offline.
         if (drops && number === DROP_AT + 2 && index >= 2) await player.rejoin(code);
-        await player.client.waitFor(open);
+        if (!open(await player.client.waitFor(openOrOver))) return;
         if (number === TIMED_OUT && index >= PLAYERS - 2) return; // Never answers.
         if (drops && number === DROP_AT) {
           await sleep(300);
@@ -208,9 +218,13 @@ async function main() {
           }
           // Vanish before answering, come straight back and answer.
           player.drop();
+          const leftAt = performance.now();
           await sleep(700);
           await player.rejoin(code);
-          await player.client.waitFor(open);
+          if (!open(await player.client.waitFor(openOrOver))) {
+            if (performance.now() - leftAt < 2800) missedOut += 1; // The server waits 3 seconds.
+            return;
+          }
         }
         await sleep(delay);
         if (await player.answer(number, choice)) accepted += 1;
@@ -228,6 +242,7 @@ async function main() {
       check(result.rightIndex === question.correct, `Question ${number}: the host was shown the wrong right answer`);
       const how = number === SKIPPED ? 'host pressed Skip' : number === TIMED_OUT ? 'time ran out' : 'everyone connected answered';
       log(`Question ${number}: ${accepted} answers, ${online.length} online (${how})`);
+      check(missedOut === 0, `Question ${number}: ${missedOut} player(s) reconnected within 3 seconds but the question had already closed`);
       await press('next');
       if (number < quiz.questions.length) {
         await host.waitFor((state) => state.phase === 'leaderboard' && state.questionNumber === number);
