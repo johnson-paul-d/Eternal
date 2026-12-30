@@ -74,12 +74,23 @@ A separate feature for farewells, birthdays and thank-yous. You add a photo of o
 2. Enter the name and a headline such as "Keep dreaming, keep winning!". Add a photo (JPG, PNG or WebP) and drag it to adjust the crop.
 3. Press **Create board** and share your screen. Colleagues scan the QR code or type the code. Each person can write up to 5 messages of 60 characters.
 4. Point at a message and press **Remove** if you need to take it down. Press **Close to new messages** when time is up.
-5. Press **Generate poster**. Pick a colour, then press **Download PDF**. You can go back, collect more messages and generate again.
+5. Press **Generate poster** and pick a colour. The poster is saved for you by itself, and **Download PDF** puts it on your computer. You can go back, collect more messages and generate again.
 6. Press **End board** when you have your poster.
 
 **Messages are anonymous.** Adding a name is optional. Without one, nobody can see who wrote a message, including you.
 
-**Download the poster before you end the board.** The photo and messages are never saved on the server. They are deleted when you end the board, after 3 hours without activity, or if the server restarts.
+**The board itself is temporary.** The photo and messages are deleted when you end the board, after 3 hours without activity, or if the server restarts. Only posters you have generated are kept.
+
+### Saved posters
+
+Press **Saved posters**, on the start page or at the top of a board, to see every poster you have generated. You can download or delete them there at any time, from any computer.
+
+- Posters are kept in the same private GitHub repository as your quizzes, and need the same `QUIZ_STORAGE_KEY`. Without it, nothing is saved, so download each poster when you make it.
+- Only someone who signs in with the host password can see them. Everyone who knows that password sees the same posters.
+- Another colour replaces the saved poster. New or changed messages make another one.
+- Wait for **Saved** at the top before you close the page.
+- A deleted poster is gone for good. There is room for 450.
+- On GitHub they are under **Releases**, in "Saved posters". Keep the repository private: the app refuses to save posters in a public one.
 
 - **Choosing a photo:** use a sharp one that shows the person clearly, ideally from the waist up or their whole body, with nobody else in it. A pose with attitude makes the best poster.
 - The person is cut out in your own browser. The photo is not sent to any other company. If nobody can be found in it, the photo is shown as a print taped to the wall.
@@ -153,5 +164,5 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 
 - `server.js`, `src/`: the game server. `src/game.js` holds the rules, `src/scoring.js` the points.
 - `public/`: the player and admin pages. `builder.js` is the quiz builder, `slide-editor.js` the custom slides, and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
-- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it.
+- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it. `src/posters.js` and `saved.js` keep finished posters, and `src/github.js` talks to GitHub.
 - `test/`, `scripts/`, `e2e/`: the checks above.

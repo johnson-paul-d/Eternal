@@ -4,6 +4,7 @@ import { drawScene, drawWords, loadFonts, matchPalette, PALETTES, textMeasure } 
 import { makePdf } from './pdf.js';
 import { composePoster, PAGE } from './poster.js';
 import { accentFrom, cropBox, exportCrop, openPhoto, PHOTO_SHAPE } from './photo.js';
+import { fileName, keepPoster, openSaved, posterId } from './saved.js';
 import { openWall } from './wall.js';
 
 const SESSION = 'photoboard.host';
@@ -14,6 +15,7 @@ let board = null; // latest state of the open board
 let wall = null;
 let colours = null;
 let openBoards = [];
+let keeps = false; // whether finished posters are saved online
 let view = null;
 
 function remember(changes) { session = { ...session, ...changes }; storage.set(SESSION, session); }
@@ -23,7 +25,7 @@ socket.on('connect', async () => {
   const reply = await ask('host:resume', { token: session.token });
   if (reply.offline) { socket.disconnect().connect(); return; }
   if (!reply.ok) { leaveBoard(); remember({ token: null, code: null }); showLogin(); return; }
-  openBoards = reply.boards;
+  ({ boards: openBoards, keeps } = reply);
   if (session.code) await enterBoard(session.code);
   else if (view !== 'setup') showSetup();
 });
@@ -47,7 +49,7 @@ function showLogin() {
         button.disabled = false;
         if (!reply.ok) { problem.textContent = reply.error; password.select(); return; }
         remember({ token: reply.token });
-        openBoards = reply.boards;
+        ({ boards: openBoards, keeps } = reply);
         showSetup();
       },
     }, h('label', { htmlFor: 'password' }, 'Host password'), password, problem, button));
@@ -120,7 +122,7 @@ function showSetup() {
   const create = h('button', { class: 'solid' }, 'Create board');
   app.className = 'setup';
   app.replaceChildren(
-    h('header', { class: 'bar' }, logo()),
+    h('header', { class: 'bar' }, logo(), h('button', { class: 'plain to-saved', onclick: () => openSaved(session.token, keeps) }, 'Saved posters')),
     h('div', { class: 'columns' },
       h('form', {
         noValidate: true,
@@ -156,11 +158,12 @@ function showSetup() {
 
 const count = h('p', { class: 'count', role: 'status' });
 const lock = h('button', { class: 'plain', onclick: async () => { const reply = await ask('host:lock', { code: board.code, locked: !board.locked }); if (!reply.ok) notice(reply.error); } });
+const saved = h('button', { class: 'plain', onclick: () => openSaved(session.token, keeps) }, 'Saved posters');
 const generate = h('button', { class: 'solid', onclick: () => showPoster() }, 'Generate poster');
 const end = h('button', {
   class: 'plain',
   onclick: async () => {
-    if (!(await confirmBox('End this board? The photo and every message will be deleted. Download the poster first if you want to keep them.', 'End board'))) return;
+    if (!(await confirmBox(`End this board? The photo and every message will be deleted. ${keeps ? 'Posters you have generated stay under Saved posters.' : 'Download the poster first if you want to keep them.'}`, 'End board'))) return;
     const reply = await ask('host:end', { code: board.code });
     if (!reply.ok) notice(reply.error);
   },
@@ -191,7 +194,7 @@ async function showBoard(state) {
   colours = accentFrom(picture);
   useColours(colours);
   app.className = 'board';
-  app.replaceChildren(h('header', { class: 'bar' }, logo(), count, h('div', { class: 'actions' }, end, lock, generate)));
+  app.replaceChildren(h('header', { class: 'bar' }, logo(), count, h('div', { class: 'actions' }, saved, end, lock, generate)));
   paintBar();
   setTimeout(prepare, 1500); // Loads the cut-out tool in the background, ready for the poster.
   wall?.close();
@@ -215,17 +218,17 @@ setInterval(() => { if (board) fetch('/healthz').catch(() => {}); }, 5 * 60 * 10
 
 // ---- The poster -------------------------------------------------------------------------------------
 
-function fileName({ name, headline }) {
-  const now = new Date();
-  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
-  return `${`${name} ${headline}`.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}-poster-${day}.pdf`;
-}
+let keeping = Promise.resolve(); // Posters are saved one at a time.
+let unsaved = 0;
+addEventListener('beforeunload', (event) => { if (unsaved) event.preventDefault(); });
 
 let cutFor = null; // { photoUrl, person } so the same photo is only cut out once
 
 async function showPoster() {
   const { name, headline, messages, photoUrl } = board; // A snapshot: later messages go in the next poster.
+  const id = posterId(board);
   const status = h('p', { class: 'count', role: 'status' }, 'Cutting out the photo');
+  const kept = h('p', { class: 'kept', role: 'status' });
   const place = h('div', { class: 'easel' });
   const save = h('a', { class: 'solid is-waiting', role: 'button', 'aria-disabled': 'true' }, 'Preparing');
   const swatches = h('fieldset', { class: 'swatches', hidden: true }, h('legend', {}, 'Colour'), PALETTES.map((palette, i) => h('label', { style: { '--swatch': palette.wall }, title: palette.name },
@@ -234,7 +237,7 @@ async function showPoster() {
   let open = true;
   let turn = 0;
   const box = h('dialog', { class: 'keepsake' },
-    h('header', { class: 'bar' }, h('button', { class: 'plain', onclick: () => box.close() }, 'Back to the board'), status, h('div', { class: 'actions' }, swatches, save)), place);
+    h('header', { class: 'bar' }, h('button', { class: 'plain', onclick: () => box.close() }, 'Back to the board'), h('div', { class: 'said' }, status, kept), h('div', { class: 'actions' }, swatches, save)), place);
   box.addEventListener('close', () => { open = false; box.remove(); if (url) { const old = url; setTimeout(() => URL.revokeObjectURL(old), 60_000); } });
   document.body.append(box);
   box.showModal();
@@ -268,6 +271,7 @@ async function showPoster() {
     save.setAttribute('aria-disabled', 'true');
     save.removeAttribute('href');
     save.textContent = 'Preparing';
+    kept.replaceChildren();
     try {
       const dotsPerMm = Math.min(7, innerHeight * 0.86 / PAGE.height * (devicePixelRatio || 1) * 1.25);
       const sheet = drawScene({ person, poster, palette, dotsPerMm });
@@ -287,7 +291,24 @@ async function showPoster() {
       status.textContent = framed ? 'No person could be cut out of this photo, so it is shown as a print.'
         : poster.size < 9 ? `${plural(messages.length, 'message')} on one page. The writing is small, so print it at A2 or larger.`
           : `${plural(messages.length, 'message')} on one A3 page. It also prints well at A4 and A2.`;
+      keep(file, sheet, mine);
     } catch (error) { if (mine === turn) failed(error); }
+  }
+  /** Saves the poster for the host. This carries on after going back to the board. */
+  function keep(file, sheet, mine) {
+    if (!keeps) { kept.textContent = 'Not saved online, so download it before you end the board.'; return; }
+    kept.textContent = 'Saving';
+    unsaved += 1;
+    keeping = keeping.then(async () => {
+      if (open && mine !== turn) return; // Another colour was picked, and that one is saved instead.
+      try {
+        await keepPoster(session.token, { id, name, headline, messages: messages.length, file, sheet });
+        if (mine === turn) kept.textContent = 'Saved. Download it now, or any time from Saved posters.';
+      } catch (error) {
+        if (mine === turn) kept.replaceChildren(h('span', {}, `Not saved. ${error.message}`), ' ', h('button', { class: 'link', onclick: () => keep(file, sheet, mine) }, 'Try again'));
+        if (!open) notice(`The poster for ${name} was not saved. ${error.message}`);
+      }
+    }).finally(() => { unsaved -= 1; });
   }
   function failed(error) {
     console.error(error);

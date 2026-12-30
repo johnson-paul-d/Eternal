@@ -4,13 +4,17 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import QRCode from 'qrcode';
-import { Board, checkDetails } from './board.js';
+import { BOARD_LIMITS, Board, checkDetails } from './board.js';
+import { StorageProblem, openRepository } from './github.js';
+import { PosterShelf, isPosterId } from './posters.js';
 
 const PAGES = fileURLToPath(new URL('../public/board', import.meta.url));
 const CUTOUT = fileURLToPath(new URL('.', import.meta.resolve('@mediapipe/selfie_segmentation')));
 const MAX_BOARDS = 5;
 const MAX_WAITING_PHOTOS = 5;
 const MAX_PHOTO = '3mb';
+const MAX_POSTER = '20mb';
+const MAX_PREVIEW = 150_000; // bytes
 const IDLE_BOARD_MS = 3 * 60 * 60 * 1000;
 const WAITING_PHOTO_MS = 15 * 60 * 1000;
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -28,12 +32,17 @@ export function photoType(bytes) {
 
 /**
  * Adds the board pages to `app`. Call it before any catch-all route.
+ * `storage` ({ key, name }) says where to keep finished posters. Without it, they are only downloaded.
  * Returns { attach(io), boards, sweep } where attach() adds the live connection.
  */
-export function mountBoard(app, { hostPassword, clock }) {
+export function mountBoard(app, { hostPassword, clock, storage = null }) {
   const boards = new Map(); // code -> Board
   const photos = new Map(); // key -> { key, type, bytes, waitingSince }
   const sessions = new Map(); // host token -> expiry
+  const shelf = storage && new PosterShelf({
+    retryMs: storage.retryMs,
+    files: openRepository(storage).attachments({ tag: 'saved-posters', title: 'Saved posters', about: 'Finished posters from the Photo Board. The app looks after these files. Keep this repository private.' }),
+  });
   let wrongPasswords = [];
   const newKey = (size = 16) => randomBytes(size).toString('hex');
   const signedIn = (token) => typeof token === 'string' && sessions.get(token) > clock.now();
@@ -51,10 +60,11 @@ export function mountBoard(app, { hostPassword, clock }) {
   router.get('/', (req, res) => res.sendFile('index.html', { root: PAGES }));
   router.get('/host', (req, res) => res.sendFile('host.html', { root: PAGES }));
 
-  router.post('/photo', (req, res, next) => {
+  const hostOnly = (req, res, next) => {
     if (!signedIn(req.get('authorization')?.replace(/^Bearer /, ''))) return res.status(401).json({ error: 'Sign in as host first.' });
     return next();
-  }, express.raw({ type: () => true, limit: MAX_PHOTO }), (req, res) => {
+  };
+  router.post('/photo', hostOnly, express.raw({ type: () => true, limit: MAX_PHOTO }), (req, res) => {
     const type = photoType(req.body);
     if (!type) return res.status(415).json({ error: 'Choose a JPG, PNG or WebP photo.' });
     sweepPhotos();
@@ -72,8 +82,38 @@ export function mountBoard(app, { hostPassword, clock }) {
     return res.set('Cache-Control', 'no-store').type(photo.type).send(photo.bytes);
   });
 
+  // ---- Saved posters, for the host only ----
+
+  router.use('/posters', hostOnly, (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!shelf) return res.status(404).json({ off: true, error: 'Posters are not saved online here.' });
+    return next();
+  });
+  router.param('poster', (req, res, next, id) => (isPosterId(id) ? next() : res.status(404).json({ error: 'There is no such poster.' })));
+
+  router.get('/posters', async (req, res) => res.json({ posters: await shelf.list() }));
+  router.get('/posters/:poster', async (req, res) => {
+    const pdf = await shelf.pdf(req.params.poster);
+    if (!pdf) return res.status(404).json({ error: 'That poster is no longer saved.' });
+    return res.type('application/pdf').set('Content-Disposition', 'attachment').send(pdf);
+  });
+  router.put('/posters/:poster', express.raw({ type: () => true, limit: MAX_POSTER }), async (req, res) => {
+    let form;
+    try { form = await new Response(req.body, { headers: { 'Content-Type': req.get('content-type') } }).formData(); } catch { form = new FormData(); }
+    const bytes = async (part) => (form.get(part) instanceof Blob ? Buffer.from(await form.get(part).arrayBuffer()) : Buffer.alloc(0));
+    const [pdf, picture] = [await bytes('pdf'), await bytes('picture')];
+    const details = checkDetails({ name: form.get('name'), headline: form.get('headline') });
+    if (details.error) return res.status(400).json(details);
+    if (pdf.toString('latin1', 0, 5) !== '%PDF-' || photoType(picture) !== 'image/jpeg' || picture.length > MAX_PREVIEW) return res.status(415).json({ error: 'That is not a finished poster.' });
+    const messages = Math.min(BOARD_LIMITS.messages, Math.max(0, Math.trunc(Number(form.get('messages'))) || 0));
+    await shelf.add({ id: req.params.poster, ...details, messages, picture, pdf });
+    return res.json({ saved: true });
+  });
+  router.delete('/posters/:poster', async (req, res) => { await shelf.remove(req.params.poster); res.json({ deleted: true }); });
+
   router.use((error, req, res, next) => {
-    if (error.type === 'entity.too.large') return res.status(413).json({ error: 'That photo is too large. Choose one under 3 MB.' });
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: req.method === 'PUT' ? 'This poster is too large to save. Download it instead.' : 'That photo is too large. Choose one under 3 MB.' });
+    if (error instanceof StorageProblem) return res.status(503).json({ error: error.message });
     return next(error);
   });
   app.use('/board', router);
@@ -149,12 +189,12 @@ export function mountBoard(app, { hostPassword, clock }) {
         const token = newKey(32);
         sessions.set(token, clock.now() + SESSION_MS);
         socket.data.token = token;
-        return { token, boards: openBoards() };
+        return { token, boards: openBoards(), keeps: Boolean(shelf) };
       });
       on('host:resume', ({ token }) => {
         if (!signedIn(token)) return { error: 'Sign in again.' };
         socket.data.token = token;
-        return { boards: openBoards() };
+        return { boards: openBoards(), keeps: Boolean(shelf) };
       });
       onHost('host:create', ({ name, headline, photoKey }) => {
         const details = checkDetails({ name, headline });

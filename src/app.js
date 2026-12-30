@@ -22,8 +22,11 @@ export const systemClock = {
   clearTimeout: (timer) => clearTimeout(timer),
 };
 
-/** Builds the web server and the live game server. Call `listen` on the returned httpServer. */
-export function createApp({ hostPassword, clock = systemClock }) {
+/**
+ * Builds the web server and the live game server. Call `listen` on the returned httpServer.
+ * `storage` ({ key, name }) says where to save quizzes online. Without it, each browser keeps its own.
+ */
+export function createApp({ hostPassword, clock = systemClock, storage = null }) {
   const games = new Map(); // code -> Game
   const hostSessions = new Map(); // token -> expiry time
   const pictures = new PictureStore({ now: clock.now });
@@ -42,7 +45,7 @@ export function createApp({ hostPassword, clock = systemClock }) {
     next();
   });
   app.get('/healthz', (req, res) => res.type('text').send('ok'));
-  const photoBoard = mountBoard(app, { hostPassword, clock });
+  const photoBoard = mountBoard(app, { hostPassword, clock, storage });
   app.get(['/admin', '/host'], (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
   app.get('/picture/:key', (req, res) => {
     const picture = pictures.get(req.params.key);

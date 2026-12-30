@@ -24,7 +24,7 @@ socket.on('ended', () => {
   state = null; paint = null; seat = null;
   storage.remove(SEAT); storage.remove(DRAFT);
   app.className = 'closed';
-  app.replaceChildren(logo(), h('h1', {}, 'This board has ended'), h('p', { class: 'lead' }, 'The photo and messages have been deleted. Thank you for your words.'));
+  app.replaceChildren(logo(), h('h1', {}, 'This board has ended'), h('p', { class: 'lead' }, 'Thank you for your words. The photo and messages have been deleted. If a poster was made, the host keeps it.'));
 });
 
 async function join(code, problem) {
@@ -76,7 +76,8 @@ function showBoard() {
   const textLabel = h('label', { htmlFor: 'text' });
   const form = h('form', { noValidate: true, onsubmit: submit },
     h('div', { class: 'label-row' }, textLabel, left), text, h('label', { htmlFor: 'author' }, 'Your name (optional)'), author,
-    h('p', { class: 'hint' }, 'Leave this empty to stay anonymous. Not even the host can see who wrote it.'), problem, h('div', { class: 'send-row' }, send, cancel));
+    h('p', { class: 'hint' }, 'Leave this empty to stay anonymous. Not even the host can see who wrote it.'), problem, h('div', { class: 'send-row' }, send, cancel),
+    h('p', { class: 'hint' }, 'Your words go on a poster, which the host keeps.'));
   const status = h('p', { class: 'status', role: 'status' });
   const list = h('section', { class: 'yours' });
 

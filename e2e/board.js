@@ -8,13 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { io as connect } from 'socket.io-client';
 import { createApp } from '../src/app.js';
+import { startGitHub } from '../test/fake-github.js';
 import { drawPortrait, WORDS } from './portrait.js';
 
 const SHOTS = fileURLToPath(new URL('./screenshots-board/', import.meta.url));
 await rm(SHOTS, { recursive: true, force: true });
 await mkdir(SHOTS, { recursive: true });
 const PASSWORD = 'e2e-only-password';
-const server = createApp({ hostPassword: PASSWORD });
+const github = await startGitHub(); // A stand-in, so nothing real is touched.
+const server = createApp({ hostPassword: PASSWORD, storage: github.storage });
 server.httpServer.listen(0);
 await once(server.httpServer, 'listening');
 const url = `http://localhost:${server.httpServer.address().port}`;
@@ -202,10 +204,13 @@ try {
   await host.waitForTimeout(1200);
   await shot(host, '13-host-poster', { hides: true });
   assert.equal(await host.evaluate(() => window.lastPoster.framed), false, 'the person was cut out');
+  await host.getByText('Saved. Download it now').waitFor();
   await host.getByRole('radio', { name: 'Sky' }).check({ force: true });
   await host.locator('.sheet[aria-label^="Sky"]').waitFor();
   await save.waitFor({ timeout: 60_000 });
+  await host.getByText('Saved. Download it now').waitFor();
   await shot(host, '13b-host-poster-sky', { hides: true });
+  assert.equal(github.attachments.size, 2, 'the new colour replaced the first one');
   const [download] = await Promise.all([host.waitForEvent('download'), save.click()]);
   assert.match(download.suggestedFilename(), /^priya-raman-farewell-and-thank-you-poster-\d{4}-\d\d-\d\d\.pdf$/);
   const pdf = await readFile(await download.path());
@@ -252,6 +257,17 @@ try {
     return cutOut(blank).then(() => 'found someone', (error) => error.message);
   });
   assert.match(empty, /No person/);
+
+  // When saving fails, the page says so and one press tries again.
+  github.fail({ status: 502 });
+  await host.getByRole('radio', { name: 'Mint' }).check({ force: true });
+  await host.getByText('Not saved. GitHub has a problem').waitFor({ timeout: 60_000 });
+  await shot(host, '13c-host-poster-not-saved', { hides: true });
+  github.fail(null);
+  await host.getByRole('button', { name: 'Try again' }).click();
+  await host.getByText('Saved. Download it now').waitFor();
+  const [mint] = await Promise.all([host.waitForEvent('download'), save.click()]);
+  const mintPdf = await readFile(await mint.path());
   await host.getByRole('button', { name: 'Back to the board' }).click();
 
   // 60 messages still fit on one screen. More than that turn over like pages.
@@ -271,6 +287,33 @@ try {
   await host.getByText('Who is it for?').waitFor();
   await ana.getByText('This board has ended').waitFor();
   await shot(ana, '17-phone-ended');
+
+  // The board is gone, but its poster can still be downloaded, exactly as it was made.
+  for (const [i, name] of ['Mohan Das', 'Alexandrina Montgomery-Featherstonehaugh', 'நந்தினி', 'Lakshmi', 'Deva'].entries()) {
+    const [{ data: pdfFile }, { data: details }] = ['pdf', 'json'].map((kind) => [...github.attachments.values()].find((file) => file.name.endsWith(`.${kind}`)));
+    const copy = { ...JSON.parse(details), name, headline: i % 2 ? 'Keep dreaming, keep winning! You are one of a kind, friend' : 'Farewell and thank you', messages: 9 + i, made: Date.now() - (i + 1) * 40 * 86_400_000 };
+    for (const [kind, data] of [['pdf', pdfFile], ['json', Buffer.from(JSON.stringify(copy))]]) github.attachments.set(9000 + i * 2 + (kind === 'pdf'), { id: 9000 + i * 2 + (kind === 'pdf'), name: `${String(i).padStart(16, '0')}.abc.${kind}`, data });
+  }
+  await host.getByRole('button', { name: 'Saved posters' }).click();
+  await host.getByText('6 posters').waitFor();
+  await host.waitForTimeout(400);
+  await shot(host, '18-host-saved-posters', { hides: true });
+  const [again] = await Promise.all([host.waitForEvent('download'), host.getByRole('button', { name: 'poster for Priya Raman' }).first().click()]);
+  assert.match(again.suggestedFilename(), /^priya-raman-farewell-and-thank-you-poster-\d{4}-\d\d-\d\d\.pdf$/);
+  assert.ok(mintPdf.equals(await readFile(await again.path())), 'the saved poster is the one that was made');
+  await host.setViewportSize(PHONE);
+  await shot(host, '19-host-saved-posters-phone', { hides: true });
+  await host.setViewportSize({ width: 1920, height: 1080 });
+  await host.getByRole('button', { name: 'Delete the poster for Deva' }).click();
+  await shot(host, '20-host-delete-poster', { hides: true });
+  await host.getByRole('button', { name: 'Delete poster', exact: true }).click();
+  await host.getByText('5 posters').waitFor();
+  assert.equal(github.attachments.size, 10, 'its files are really gone');
+  await host.keyboard.press('Escape');
+
+  // Someone without the password gets nothing.
+  assert.deepEqual(await ana.evaluate(async () => { const reply = await fetch('/board/posters'); return [reply.status, await reply.json()]; }), [401, { error: 'Sign in as host first.' }]);
+  problems.splice(0, problems.length, ...problems.filter((problem) => !/Failed to load resource: the server responded with a status of (401|503)/.test(problem)));
   crowd.forEach((socket) => socket.disconnect());
 } catch (error) {
   problems.push(error.stack);
@@ -278,6 +321,7 @@ try {
 }
 await browser.close();
 await server.close();
+await github.stop();
 if (problems.length) { console.error(`FAILED\n- ${[...new Set(problems)].slice(0, 40).join('\n- ')}`); process.exit(1); }
 console.log('PASSED: full Photo Board, every screen checked and the poster verified. Screenshots are in e2e/screenshots-board.');
 process.exit(0);
