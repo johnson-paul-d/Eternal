@@ -1,0 +1,101 @@
+# Eternal quiz
+
+A live quiz game for 30 to 40 colleagues. You run it from your laptop on a shared screen. They play on their phones, with no account and nothing to install.
+
+- Players open: `https://YOUR-APP.onrender.com`
+- You open: `https://YOUR-APP.onrender.com/host`
+
+## Game-day checklist
+
+**The day before**
+
+1. Open the host page **on the laptop and in the browser you will present from**. Quizzes are saved in that browser only.
+2. Check your quiz. Fix anything marked "Not ready".
+3. Press **Export** and keep the file. It is your spare copy.
+4. Play one question with a phone on mobile data, to test the link and the sound.
+
+**15 minutes before**
+
+5. Open the host page and sign in. If the app was asleep, this takes about a minute.
+6. Plug in the laptop and turn off sleep mode. Press **F11** for full screen.
+7. On a video call, share the browser tab **with sound**.
+8. Press **Create game**. The lobby shows the code and the QR code. Leave it open: this keeps the app awake.
+
+**Playing**
+
+9. People scan the QR code, or open the address and type the code and a nickname.
+10. Click a name to remove it. Press **Lock game** when nobody else should join.
+11. Press **Start**. After each question press **Next** for the leaderboard, then **Next** again. After the last question, **Next** goes straight to the podium. **Skip** closes a question early.
+12. At the end, press **Download results** before you close the game.
+
+**If something goes wrong**
+
+| Problem | What to do |
+| --- | --- |
+| A phone lost signal or was locked | Nothing. It rejoins by itself with the same score. If not, refresh the page. |
+| You refreshed or closed the host page | Open `/host` again. The game is still there. |
+| Your laptop died | Open `/host` on another computer, sign in, and press **Return to game**. |
+| "Connecting..." stays for over 2 minutes | Use the backup below. |
+| Everyone is back at the join page | The server restarted and that game is lost. Create a new one. |
+
+## Good to know
+
+- **Do not deploy changes on game day.** A restart ends any game in progress. Render can also restart free apps at any time. This is rare, but keep the backup ready.
+- The free plan sleeps after 15 minutes without visitors. It allows 750 hours a month, which is more than one app can use.
+- Keep it free: do not add a payment card to Render. Without a card, Render pauses the app instead of charging you if you pass a limit.
+- Each web address has its own saved quizzes. Use **Export** and **Import** to move them.
+
+## Host password
+
+The password is never in the code. It is read from a setting called `HOST_PASSWORD`.
+
+- **On Render:** open your service, choose **Environment**, edit `HOST_PASSWORD`, and save. The app restarts.
+- **On your laptop:** copy `.env.example` to a new file called `.env`, and change the password inside. Git ignores this file.
+
+Use a long password that you do not use anywhere else.
+
+## Backup: run it from your laptop
+
+You need Node.js (already installed on the laptop this was built on). Set this up before game day.
+
+1. Install cloudflared once: `winget install --id Cloudflare.cloudflared`, then open a new terminal.
+2. In this folder, run `npm install` once, and create your `.env` file (see above).
+3. Start the app: `npm start`
+4. In a second terminal: `cloudflared tunnel --url http://localhost:3000`
+5. It prints an address ending in `trycloudflare.com`. **Open that address with `/host` on the end, not localhost**, so the QR code works for everyone.
+6. Import your quiz file. The address is new each time, so saved quizzes do not carry over.
+
+Keep both terminals open while you play.
+
+## Put it on Render
+
+1. Put this folder in a GitHub repository. Private is fine.
+2. Sign in at [dashboard.render.com](https://dashboard.render.com) with GitHub.
+3. Choose **New**, then **Blueprint**, and pick the repository. Render reads `render.yaml`.
+4. Type your `HOST_PASSWORD` when asked, check that the plan says **Free**, and apply.
+5. When it says **Live**, open the address shown. Add `/host` for the host page.
+
+If Render asks for a card, stop: choose **New**, then **Web Service** instead, pick the **Free** instance type, and copy the build and start commands from `render.yaml`.
+
+## Checks
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Tests scoring, ties, names, late joins, reconnects, and that answers never leak early |
+| `npm run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
+| `npm run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
+| `npm run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
+
+## The 3D stage
+
+The room, the lights and the moving Eternal mark are drawn live with WebGL in `public/js/stage3d.js`. No extra package is needed.
+
+- The four lights match the four answers. When a question closes, the whole room turns the colour of the right answer.
+- It lowers its own quality on a slow computer, and stops drawing during questions to save phone batteries.
+- With no 3D support, everything still works with a plain backdrop and the flat logo. People who turn off motion on their device see a still scene.
+
+## Where things are
+
+- `server.js`, `src/`: the game server. `src/game.js` holds the rules, `src/scoring.js` the points.
+- `public/`: the player and host pages. The logo files in `public/brand` were traced from the supplied PNG.
+- `test/`, `scripts/`, `e2e/`: the checks above.

@@ -1,0 +1,15 @@
+# Render reads this file to set up the app. Everything here is on the Free plan.
+services:
+  - type: web
+    name: eternal-quiz
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST_PASSWORD
+        sync: false # Render asks you to type this in. It is never stored in the code.
+      - key: NODE_ENV
+        value: production

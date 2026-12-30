@@ -1,0 +1,254 @@
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import QRCode from 'qrcode';
+import { Server } from 'socket.io';
+import { checkQuiz } from '../public/js/quiz-format.js';
+import { Game } from './game.js';
+
+const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
+const MAX_GAMES = 20;
+const IDLE_GAME_MS = 3 * 60 * 60 * 1000;
+const HOST_SESSION_MS = 24 * 60 * 60 * 1000;
+const MAX_BAD_PASSWORDS_PER_MINUTE = 60;
+
+export const systemClock = {
+  now: () => performance.now(), // Unaffected by changes to the computer's clock.
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (timer) => clearTimeout(timer),
+};
+
+/** Builds the web server and the live game server. Call `listen` on the returned httpServer. */
+export function createApp({ hostPassword, clock = systemClock }) {
+  const games = new Map(); // code -> Game
+  const hostSessions = new Map(); // token -> expiry time
+  let badPasswords = [];
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy':
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; "
+        + "connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    next();
+  });
+  app.get('/healthz', (req, res) => res.type('text').send('ok'));
+  app.get('/host', (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
+  app.use(express.static(PUBLIC_DIR, { maxAge: 0 }));
+  app.use((req, res) => res.redirect('/'));
+
+  const httpServer = createServer(app);
+  // Short heartbeats, so a phone that silently drops off is noticed quickly.
+  const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000 });
+
+  // ---- Sending views ---------------------------------------------------------------------------
+
+  const hostRoom = (code) => `host:${code}`;
+  const playerRoom = (code, id) => `player:${code}:${id}`;
+
+  function broadcast(game, audience) {
+    io.to(hostRoom(game.code)).emit('state', game.hostView());
+    if (audience !== 'all') return;
+    for (const player of game.players.values()) {
+      if (player.connected) io.to(playerRoom(game.code, player.id)).emit('state', game.playerView(player));
+    }
+  }
+
+  function endGame(game) {
+    game.dispose();
+    games.delete(game.code);
+    io.to(hostRoom(game.code)).emit('ended');
+    for (const player of game.players.values()) io.to(playerRoom(game.code, player.id)).emit('ended');
+    io.socketsLeave(hostRoom(game.code));
+  }
+
+  function newCode() {
+    let code;
+    do code = String(randomInt(100_000, 1_000_000)); while (games.has(code));
+    return code;
+  }
+
+  // ---- Host sign-in ----------------------------------------------------------------------------
+
+  const digest = (value) => createHash('sha256').update(String(value)).digest();
+
+  function checkPassword(password) {
+    if (!hostPassword) return 'The server has no host password yet. Set HOST_PASSWORD and restart it.';
+    const now = clock.now();
+    badPasswords = badPasswords.filter((time) => now - time < 60_000);
+    if (badPasswords.length >= MAX_BAD_PASSWORDS_PER_MINUTE) return 'Too many wrong passwords. Wait a minute and try again.';
+    if (typeof password === 'string' && timingSafeEqual(digest(password), digest(hostPassword))) return null;
+    badPasswords.push(now);
+    return 'That password is not right.';
+  }
+
+  const openGames = () => [...games.values()].map((game) => ({
+    code: game.code, title: game.quiz.title, playerCount: game.players.size,
+  }));
+
+  // ---- Socket messages -------------------------------------------------------------------------
+
+  io.on('connection', (socket) => {
+    /** Registers a handler that always replies and can never crash the server. */
+    const on = (event, handler) => socket.on(event, async (payload, reply) => {
+      const respond = typeof reply === 'function' ? reply : () => {};
+      try {
+        const result = await handler(payload && typeof payload === 'object' ? payload : {});
+        respond(result.error ? { ok: false, error: result.error } : { ok: true, ...result });
+      } catch (error) {
+        console.error(`Problem handling "${event}":`, error);
+        respond({ ok: false, error: 'Something went wrong. Try again.' });
+      }
+    });
+
+    /** Same, but refuses anyone who has not signed in as host. */
+    const onHost = (event, handler) => on(event, (payload) => {
+      if (!(hostSessions.get(socket.data.hostToken) > clock.now())) return { error: 'Sign in as host first.', signedOut: true };
+      return handler(payload);
+    });
+
+    const onHostGame = (event, handler) => onHost(event, (payload) => {
+      const game = games.get(payload.code);
+      if (!game) return { error: 'That game has ended.' };
+      return handler(game, payload);
+    });
+
+    // Host
+
+    on('host:login', ({ password }) => {
+      const error = checkPassword(password);
+      if (error) return { error };
+      const token = randomBytes(32).toString('hex');
+      hostSessions.set(token, clock.now() + HOST_SESSION_MS);
+      socket.data.hostToken = token;
+      return { token, games: openGames() };
+    });
+
+    on('host:resume', ({ token }) => {
+      if (typeof token !== 'string' || !(hostSessions.get(token) > clock.now())) return { error: 'Sign in again.' };
+      socket.data.hostToken = token;
+      return { games: openGames() };
+    });
+
+    onHost('host:create', ({ quiz: rawQuiz }) => {
+      const { quiz, errors } = checkQuiz(rawQuiz);
+      if (errors.length) return { error: errors[0] };
+      if (games.size >= MAX_GAMES) return { error: 'Too many games are open. End one first.' };
+      const game = new Game({
+        code: newCode(),
+        quiz,
+        clock,
+        newId: () => randomBytes(6).toString('hex'),
+        onChange: (audience) => broadcast(game, audience),
+      });
+      games.set(game.code, game);
+      socket.join(hostRoom(game.code));
+      return { state: game.hostView() };
+    });
+
+    onHostGame('host:open', (game) => {
+      socket.join(hostRoom(game.code));
+      return { state: game.hostView() };
+    });
+
+    onHostGame('host:control', (game, { type, phaseId }) => game.control(type, phaseId));
+
+    onHostGame('host:remove', (game, { playerId }) => {
+      if (typeof playerId !== 'string' || !game.removePlayer(playerId)) return { error: 'That player has already left.' };
+      const room = playerRoom(game.code, playerId);
+      io.to(room).emit('removed');
+      io.socketsLeave(room);
+      return {};
+    });
+
+    onHostGame('host:again', (game, { phaseId, quiz: rawQuiz }) => {
+      const { quiz, errors } = checkQuiz(rawQuiz);
+      if (errors.length) return { error: errors[0] };
+      return game.playAgain(phaseId, quiz);
+    });
+
+    onHostGame('host:end', (game) => {
+      endGame(game);
+      return {};
+    });
+
+    onHost('host:qr', async ({ url }) => {
+      if (typeof url !== 'string' || url.length > 300 || !/^https?:\/\//.test(url)) return { error: 'That address cannot be turned into a QR code.' };
+      return { image: await QRCode.toDataURL(url, { width: 640, margin: 2, errorCorrectionLevel: 'M' }) };
+    });
+
+    // Player
+
+    const seat = (game, player) => {
+      leaveSeat(game, player);
+      const room = playerRoom(game.code, player.id);
+      // The newest screen wins. An older tab is told, so it does not fight to reconnect.
+      socket.to(room).emit('replaced');
+      io.in(room).socketsLeave(room);
+      socket.join(room);
+      socket.data.seat = { code: game.code, playerId: player.id };
+      player.socketId = socket.id;
+      game.setConnected(player.id, true);
+      return { state: game.playerView(player) };
+    };
+
+    const leaveSeat = (nextGame, nextPlayer) => {
+      const old = socket.data.seat;
+      if (!old || (old.code === nextGame?.code && old.playerId === nextPlayer?.id)) return;
+      socket.data.seat = null;
+      socket.leave(playerRoom(old.code, old.playerId));
+      const game = games.get(old.code);
+      const player = game?.players.get(old.playerId);
+      if (player?.socketId === socket.id) game.setConnected(player.id, false);
+    };
+
+    const validSecret = (secret) => typeof secret === 'string' && /^[0-9a-f]{32}$/.test(secret);
+
+    on('player:join', ({ code, name, secret }) => {
+      const game = games.get(String(code ?? '').replace(/\s/g, ''));
+      if (!game) return { error: 'No game has that code. Check the code on the big screen.' };
+      if (!validSecret(secret)) return { error: 'Refresh this page and try again.' };
+      const { player, error } = game.join(name, secret);
+      return error ? { error } : seat(game, player);
+    });
+
+    on('player:rejoin', ({ code, secret }) => {
+      const game = games.get(code);
+      const player = game && validSecret(secret) ? game.findBySecret(secret) : null;
+      return player ? seat(game, player) : { error: 'That game has ended.' };
+    });
+
+    on('player:answer', ({ questionId, choice }) => {
+      const current = socket.data.seat;
+      const game = current && games.get(current.code);
+      if (!game) return { error: 'You are not in this game.' };
+      return game.answer(current.playerId, questionId, choice);
+    });
+
+    on('ping:check', () => ({}));
+
+    socket.on('disconnect', () => leaveSeat(null, null));
+  });
+
+  // ---- Housekeeping ----------------------------------------------------------------------------
+
+  const sweeper = setInterval(() => {
+    const now = clock.now();
+    for (const game of games.values()) if (now - game.lastActivity > IDLE_GAME_MS) endGame(game);
+    for (const [token, expires] of hostSessions) if (expires <= now) hostSessions.delete(token);
+  }, 10 * 60 * 1000);
+  sweeper.unref();
+
+  async function close() {
+    clearInterval(sweeper);
+    for (const game of games.values()) game.dispose();
+    await io.close();
+  }
+
+  return { httpServer, io, games, close };
+}
