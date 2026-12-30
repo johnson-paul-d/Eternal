@@ -59,8 +59,8 @@ Use a long password that you do not use anywhere else.
 You need Node.js (already installed on the laptop this was built on). Set this up before game day.
 
 1. Install cloudflared once: `winget install --id Cloudflare.cloudflared`, then open a new terminal.
-2. In this folder, run `npm install` once, and create your `.env` file (see above).
-3. Start the app: `npm start`
+2. In this folder, run `npm.cmd install` once, and create your `.env` file (see above).
+3. Start the app: `npm.cmd start`
 4. In a second terminal: `cloudflared tunnel --url http://localhost:3000`
 5. It prints an address ending in `trycloudflare.com`. **Open that address with `/host` on the end, not localhost**, so the QR code works for everyone.
 6. Import your quiz file. The address is new each time, so saved quizzes do not carry over.
@@ -79,12 +79,14 @@ If Render asks for a card, stop: choose **New**, then **Web Service** instead, p
 
 ## Checks
 
+On Windows, type `npm.cmd`. Plain `npm` is often blocked in PowerShell. On a Mac, type `npm`.
+
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests scoring, ties, names, late joins, reconnects, and that answers never leak early |
-| `npm run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
-| `npm run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
-| `npm run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
+| `npm.cmd test` | Tests scoring, ties, names, late joins, reconnects, and that answers never leak early |
+| `npm.cmd run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
+| `npm.cmd run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
+| `npm.cmd run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
 
 ## The 3D stage
 
