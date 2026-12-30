@@ -1,19 +1,25 @@
-import { openEditor } from './editor.js';
+// The admin area: sign in, the quiz list, the builder, and the way into a live game.
+import { openBuilder, thumbnail } from './builder.js';
+import { fileDrop } from './drag.js';
 import { openLiveGame } from './live.js';
 import { checkQuiz } from './quiz-format.js';
-import { addQuiz, deleteQuiz, exportText, importText, listQuizzes } from './quizzes.js';
+import { addQuiz, copyQuiz, deleteQuiz, exportText, importText, listQuizzes } from './quizzes.js';
 import { download } from './results.js';
+import { openSharePanel } from './share.js';
 import { stage } from './stage3d.js';
-import { confirmBox, connectToServer, h, logo, markSlot, notice, plural, storage } from './ui.js';
+import { applyTheme, confirmBox, connectToServer, glyph, h, logo, markSlot, notice, number, plural, storage } from './ui.js';
 
 const SESSION = 'quiz.host';
+const page = document.documentElement;
 const app = document.getElementById('app');
 const { socket, ask } = connectToServer();
 
 let session = storage.get(SESSION) ?? {}; // { token, code }
-let live = null; // the open game, if any
+let live = null; // the game on the big screen, if any
+let share = null; // the open code panel, if any
+let builder = null;
 let openGames = [];
-let view = null; // 'login', 'home' or 'editor'
+let view = null; // 'login', 'quizzes', 'games' or 'builder'
 
 function remember(changes) {
   session = { ...session, ...changes };
@@ -24,30 +30,49 @@ socket.on('connect', async () => {
   if (!session.token) { showLogin(); return; }
   const reply = await ask('host:resume', { token: session.token });
   if (reply.offline) { socket.disconnect().connect(); return; }
-  if (!reply.ok) {
-    live?.close();
-    remember({ token: null, code: null });
-    showLogin();
-    return;
-  }
+  if (!reply.ok) { signOut(); return; }
   openGames = reply.games;
   if (session.code) await enterGame(session.code);
-  else if (view !== 'editor') showHome();
+  else if (view !== 'builder') showAdmin(view === 'games' ? 'games' : 'quizzes');
+  if (share) await ask('host:open', { code: share.code }); // Carry on receiving player counts.
 });
-socket.on('state', (state) => { if (live && state.code === session.code) live.update(state); });
-socket.on('ended', () => live?.close());
+socket.on('state', (state) => {
+  const listed = openGames.find((game) => game.code === state.code);
+  if (listed) Object.assign(listed, { playerCount: state.players.length, phase: state.phase });
+  share?.update(state);
+  if (live && state.code === session.code) live.update(state);
+});
+socket.on('ended', ({ code } = {}) => { if (code === session.code) live?.close(); });
+
+// Free hosting sleeps when nobody visits, which would lose open games. This keeps it awake while any are open.
+setInterval(() => { if (live || openGames.length) fetch('/healthz').catch(() => {}); }, 5 * 60 * 1000);
+
+async function refreshGames() {
+  const reply = await ask('host:resume', { token: session.token });
+  if (reply.ok) openGames = reply.games;
+}
 
 // ---- Sign in -------------------------------------------------------------------------------------
 
+function signOut() {
+  live?.close();
+  builder?.close();
+  builder = null;
+  remember({ token: null, code: null });
+  showLogin();
+}
+
 function showLogin() {
   view = 'login';
+  page.classList.remove('is-admin');
+  applyTheme(page, null);
   const password = h('input', { id: 'password', type: 'password', autocomplete: 'current-password', required: true });
   const problem = h('p', { class: 'problem', role: 'alert' });
   const button = h('button', { class: 'button' }, 'Sign in');
   app.className = 'login';
   const slot = markSlot();
   stage.mood('show', slot);
-  app.replaceChildren(h('div', { class: 'panel glass' }, logo(), h('h1', {}, 'Host a quiz'), h('form', {
+  app.replaceChildren(h('div', { class: 'login-panel' }, logo(), h('h1', {}, 'Quiz admin'), h('form', {
     async onsubmit(event) {
       event.preventDefault();
       button.disabled = true;
@@ -56,67 +81,98 @@ function showLogin() {
       if (!reply.ok) { problem.textContent = reply.error; password.select(); return; }
       remember({ token: reply.token });
       openGames = reply.games;
-      showHome();
+      showAdmin();
     },
   }, h('label', { htmlFor: 'password' }, 'Host password'), password, problem, button)), slot);
   password.focus();
 }
 
-// ---- Quiz list -----------------------------------------------------------------------------------
+// ---- Admin pages ---------------------------------------------------------------------------------
 
-function showHome() {
-  view = 'home';
-  const file = h('input', {
-    type: 'file', accept: '.json,application/json', hidden: true,
-    async onchange() {
-      try {
-        const added = importText(await file.files[0].text());
-        showHome();
-        notice(`${plural(added.length, 'quiz').replace('quizs', 'quizzes')} imported`);
-      } catch (error) { notice(error.message); }
-      file.value = '';
-    },
-  });
-  const quizzes = listQuizzes();
-  stage.mood('calm');
-  app.className = 'desk';
-  app.replaceChildren(
-    h('div', { class: 'desk-head glass' }, logo(), h('div', { class: 'grow' }),
-      h('button', { class: 'button quiet', onclick: () => file.click() }, 'Import'),
-      quizzes.length > 0 && h('button', { class: 'button quiet', onclick: () => exportFile(quizzes, 'all-quizzes') }, 'Export all'),
-      h('button', { class: 'button', onclick: () => edit(addQuiz({ title: '', questions: [] }).id) }, 'New quiz'), file),
-    ...(openGames.length ? [h('h1', {}, 'Games in progress'), h('ul', { class: 'quiz-list' }, openGames.map((game) =>
-      h('li', {}, h('div', { class: 'grow' }, h('h2', {}, game.title), h('p', {}, `Code ${game.code}, ${plural(game.playerCount, 'player')}`)),
-        h('button', { class: 'button', onclick: () => enterGame(game.code) }, 'Return to game'))))] : []),
-    h('h1', {}, 'Your quizzes'),
-    quizzes.length
-      ? h('ul', { class: 'quiz-list' }, quizzes.map(quizRow))
-      : h('p', {}, 'You have no quizzes yet. Choose New quiz to write one, or Import to bring in a file.'),
-    h('p', { class: 'desk-note' }, 'Quizzes are saved in this browser only. Use Export to keep a copy or move them to another computer.'));
+function enterAdmin(name) {
+  view = name;
+  page.classList.add('is-admin');
+  applyTheme(page, { preset: 'porcelain' });
+  stage.mood('off');
 }
 
-function quizRow(quiz) {
+function showAdmin(name = 'quizzes') {
+  enterAdmin(name);
+  const link = (id, icon, label, count) => h('button', { 'aria-current': id === name ? 'page' : null, onclick: async () => { if (id === 'games') await refreshGames(); showAdmin(id); } },
+    glyph(icon), label, count > 0 && h('span', { class: 'count' }, String(count)));
+  app.className = 'admin';
+  app.replaceChildren(
+    h('nav', { class: 'admin-nav', 'aria-label': 'Admin' }, logo(),
+      link('quizzes', 'grid', 'Quizzes'), link('games', 'live', 'Live games', openGames.length),
+      h('button', { class: 'sign-out', onclick: signOut }, glyph('exit'), 'Sign out')),
+    name === 'games' ? gamesPage() : quizzesPage());
+}
+
+function quizzesPage() {
+  const quizzes = listQuizzes();
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: () => { if (file.files[0]) importFile(file.files[0]); file.value = ''; } });
+  const main = h('main', { class: 'admin-main' },
+    h('header', { class: 'page-head' }, h('h1', {}, 'Quizzes'),
+      h('button', { class: 'button quiet', onclick: () => file.click() }, 'Import'),
+      quizzes.length > 1 && h('button', { class: 'button quiet', onclick: () => exportFile(quizzes, 'all-quizzes') }, 'Export all'),
+      h('button', { class: 'button', onclick: () => edit(addQuiz({ title: '', questions: [] }).id) }, glyph('plus'), 'New quiz'), file),
+    quizzes.length
+      ? h('ul', { class: 'quiz-grid' }, quizzes.map(quizCard))
+      : h('div', { class: 'empty' }, h('h2', {}, 'No quizzes yet'), h('p', {}, 'Choose New quiz to build one, or drop an exported quiz file here.')),
+    h('p', { class: 'page-note' }, 'Quizzes are saved in this browser only. Export them to keep a copy or move them to another computer.'));
+  fileDrop(main, importFile);
+  return main;
+}
+
+function quizCard(quiz) {
   const { errors } = checkQuiz(quiz);
-  const start = h('button', {
-    class: 'button', disabled: errors.length > 0,
-    async onclick() {
-      start.disabled = true;
-      const reply = await ask('host:create', { quiz: checkQuiz(quiz).quiz });
-      start.disabled = false;
-      if (!reply.ok) { notice(reply.error); return; }
-      playGame(reply.state);
-    },
-  }, 'Create game');
-  return h('li', {},
-    h('div', { class: 'grow' }, h('h2', {}, quiz.title || 'Untitled quiz'),
-      h('p', { class: errors.length ? 'hint' : '' }, errors.length ? `Not ready. ${errors[0]}` : plural(quiz.questions.length, 'question'))),
-    h('button', { class: 'tool', onclick: () => edit(quiz.id) }, 'Edit'),
-    h('button', { class: 'tool', onclick: () => exportFile([quiz], quiz.title) }, 'Export'),
-    h('button', {
-      class: 'tool',
-      onclick: async () => { if (await confirmBox(`Delete "${quiz.title || 'Untitled quiz'}"? This cannot be undone.`, 'Delete')) { deleteQuiz(quiz.id); showHome(); } },
-    }, 'Delete'),
-    start);
+  const name = quiz.title || 'Untitled quiz';
+  const start = h('button', { class: 'button', disabled: errors.length > 0, onclick: () => generateCode(quiz, start) }, 'Generate code');
+  const seconds = quiz.questions.reduce((sum, q) => sum + quiz.settings.readingSeconds + q.timeLimit * 0.6 + 14, 45);
+  return h('li', { class: 'quiz-card' },
+    h('button', { class: 'quiz-cover', 'data-theme': quiz.theme.preset, 'aria-label': `Edit ${name}`, onclick: () => edit(quiz.id) }, thumbnail(quiz.questions[0])),
+    h('div', { class: 'quiz-info' },
+      h('h2', {}, name),
+      errors.length ? h('p', { class: 'hint' }, `Not ready. ${errors[0]}`)
+        : h('p', {}, `${plural(quiz.questions.length, 'question')}, about ${plural(Math.max(1, Math.round(seconds / 60)), 'minute')}`)),
+    h('div', { class: 'quiz-actions' }, start,
+      h('button', { class: 'button quiet', onclick: () => edit(quiz.id) }, 'Edit'),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'icon-button', title: 'Duplicate', 'aria-label': `Duplicate ${name}`, onclick: () => { copyQuiz(quiz.id); showAdmin(); } }, glyph('copy')),
+      h('button', { class: 'icon-button', title: 'Export', 'aria-label': `Export ${name}`, onclick: () => exportFile([quiz], name) }, glyph('save')),
+      h('button', {
+        class: 'icon-button', title: 'Delete', 'aria-label': `Delete ${name}`,
+        onclick: async () => { if (await confirmBox(`Delete "${name}"? This cannot be undone.`, 'Delete quiz')) { deleteQuiz(quiz.id); showAdmin(); } },
+      }, glyph('trash'))));
+}
+
+const PHASES = { lobby: 'In the lobby', podium: 'Finished' };
+function gamesPage() {
+  return h('main', { class: 'admin-main' },
+    h('header', { class: 'page-head' }, h('h1', {}, 'Live games')),
+    openGames.length
+      ? h('ul', { class: 'game-list' }, openGames.map((game) => h('li', {},
+        h('strong', { class: 'game-code' }, `${game.code.slice(0, 3)} ${game.code.slice(3)}`),
+        h('div', { class: 'grow' }, h('h2', {}, game.title), h('p', {}, `${PHASES[game.phase] ?? 'Playing now'}, ${plural(game.playerCount, 'player')}`)),
+        h('button', {
+          class: 'button quiet',
+          onclick: async () => {
+            if (!(await confirmBox(`End "${game.title}" for everyone?`, 'End game'))) return;
+            await ask('host:end', { code: game.code });
+            await refreshGames();
+            showAdmin('games');
+          },
+        }, 'End'),
+        h('button', { class: 'button', onclick: () => enterGame(game.code) }, 'Open big screen'))))
+      : h('div', { class: 'empty' }, h('h2', {}, 'No games are open'), h('p', {}, 'Generate a code for one of your quizzes to open a game.')));
+}
+
+async function importFile(file) {
+  try {
+    const added = importText(await file.text());
+    showAdmin();
+    notice(added.length === 1 ? '1 quiz imported.' : `${number(added.length)} quizzes imported.`);
+  } catch (error) { notice(error.message); }
 }
 
 function exportFile(quizzes, name) {
@@ -125,9 +181,36 @@ function exportFile(quizzes, name) {
 }
 
 function edit(quizId) {
-  view = 'editor';
-  openEditor({ root: app, quizId, onDone: showHome });
-  window.scrollTo(0, 0);
+  enterAdmin('builder');
+  builder = openBuilder({ root: app, quizId, onExit: () => { builder = null; showAdmin(); }, onGenerate: generateCode });
+}
+
+// ---- Generating a code ---------------------------------------------------------------------------
+
+async function generateCode(quiz, button) {
+  button.disabled = true;
+  const reply = await ask('host:create', { quiz: checkQuiz(quiz).quiz }, 20_000);
+  button.disabled = false;
+  if (!reply.ok) { notice(reply.error); return; }
+  openGames.push({ code: reply.state.code, title: reply.state.title, playerCount: 0, phase: 'lobby' });
+  share = openSharePanel({
+    ask,
+    state: reply.state,
+    quizId: quiz.id,
+    async onOpenLobby(code) {
+      share = null;
+      builder?.close();
+      builder = null;
+      await enterGame(code);
+    },
+    async onClose() {
+      share = null;
+      await refreshGames();
+      if (view === 'builder') builder?.refresh();
+      else showAdmin();
+      notice('The game stays open. Find it under Live games.');
+    },
+  });
 }
 
 // ---- Live game -----------------------------------------------------------------------------------
@@ -138,24 +221,27 @@ async function enterGame(code) {
   if (reply.offline) return; // The next reconnect tries again.
   live?.close();
   remember({ code: null });
-  openGames = openGames.filter((game) => game.code !== code);
-  showHome();
+  await refreshGames();
+  showAdmin();
   notice(reply.error);
 }
 
 function playGame(state) {
   view = null;
+  page.classList.remove('is-admin');
   remember({ code: state.code });
+  const leave = async () => {
+    live = null;
+    remember({ code: null });
+    if (!session.token) return;
+    await refreshGames();
+    showAdmin();
+  };
   live ??= openLiveGame({
     root: app,
     ask,
     quizzes: () => listQuizzes().filter((quiz) => checkQuiz(quiz).errors.length === 0),
-    onLeave() {
-      live = null;
-      openGames = openGames.filter((game) => game.code !== session.code);
-      remember({ code: null });
-      if (session.token) showHome();
-    },
+    onLeave: leave,
   });
   live.update(state);
 }

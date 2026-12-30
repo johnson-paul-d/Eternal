@@ -1,7 +1,7 @@
+import { defaultSettings, defaultTheme } from '../public/js/quiz-format.js';
 import { cleanNickname, nicknameKey } from './nickname.js';
 import { pointsFor, rankPlayers } from './scoring.js';
 
-export const INTRO_MS = 4000;
 export const DISCONNECT_GRACE_MS = 3000;
 export const MAX_PLAYERS = 100;
 
@@ -128,6 +128,10 @@ export class Game {
       return {};
     }
     if (type === 'next' && this.phase === 'reveal') {
+      if (!this.isLastQuestion && !this.settings.leaderboard) {
+        this.#startQuestion(this.index + 1);
+        return {};
+      }
       this.#enter(this.isLastQuestion ? 'podium' : 'leaderboard');
       this.onChange('all');
       return {};
@@ -158,6 +162,7 @@ export class Game {
 
   // ---- Question cycle ------------------------------------------------------------------------
 
+  get settings() { return { ...defaultSettings(), ...this.quiz.settings }; }
   get question() { return this.quiz.questions[this.index]; }
   get isLastQuestion() { return this.index === this.quiz.questions.length - 1; }
   get questionId() { return `${this.round}-${this.index}`; }
@@ -165,7 +170,7 @@ export class Game {
 
   #startQuestion(index) {
     this.index = index;
-    this.#enter('intro', INTRO_MS, () => {
+    this.#enter('intro', this.settings.readingSeconds * 1000, () => {
       this.#enter('answering', this.question.timeLimit * 1000, () => this.#closeQuestion());
       this.onChange('all');
     });
@@ -228,6 +233,7 @@ export class Game {
   #commonView() {
     const view = {
       code: this.code,
+      theme: this.quiz.theme ?? defaultTheme(),
       phase: this.phase,
       phaseId: this.phaseId,
       questionId: this.questionId,
@@ -274,6 +280,7 @@ export class Game {
     const view = {
       ...this.#commonView(),
       title: this.quiz.title,
+      welcome: this.settings.welcome,
       locked: this.locked,
       isLastQuestion: this.isLastQuestion,
       players: players.map(({ id, name, connected }) => ({ id, name, connected })),

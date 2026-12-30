@@ -1,4 +1,4 @@
-const COLOURS = ['#ff9a3c', '#3fe0a8', '#ff8dc7', '#ffe45c', '#ffffff'];
+const COLOURS = ['#e9c877', '#c99f4a', '#f6ead0', '#d9dbe0', '#ffffff'];
 
 /** Drops confetti over the whole screen for a few seconds. Returns a function that stops it. */
 export function confetti() {
@@ -33,7 +33,7 @@ export function confetti() {
       pen.rotate(t * p.spin);
       pen.scale(p.depth, p.depth * Math.cos(t * 5 + p.sway));
       pen.fillStyle = p.colour;
-      pen.fillRect(-size / 2, -size / 3, size, size / 1.5);
+      pen.fillRect(-size / 2, -size / 7, size, size / 3.5);
       pen.restore();
     }
     frame = requestAnimationFrame(draw);

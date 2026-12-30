@@ -1,59 +1,58 @@
-// The studio behind every screen, drawn with WebGL: a white cove, four coloured stage lights and
-// the Eternal mark as a real 3D object. The lights match the four answer colours, so the room
-// itself can show which answer was right. Without WebGL, the stylesheet's plain backdrop shows instead.
+// The stage behind every game screen, drawn with WebGL: dark satin, one lamp in the quiz's accent
+// colour, and the Eternal mark as a real 3D object in polished chrome (black lacquer on the light
+// theme). When a question closes, the lamp takes the colour of the right answer.
+// Without WebGL, the stylesheet's plain backdrop shows instead.
 
-const TANGERINE = [1, 0.604, 0.235];
-const MINT = [0.247, 0.878, 0.659];
-const PINK = [1, 0.553, 0.78];
-const LEMON = [1, 0.882, 0.302];
-const ALARM = [1, 0.42, 0.47];
-const ANSWER_COLOURS = [TANGERINE, MINT, PINK, LEMON];
-const FOUR = [PINK, TANGERINE, LEMON, MINT]; // left to right, so neighbours blend cleanly
+const ANSWER_COLOURS = [[0.24, 0.4, 0.95], [0.05, 0.62, 0.56], [0.86, 0.42, 0.1], [0.78, 0.16, 0.42]];
+const BASES = { onyx: [0.05, 0.053, 0.062], porcelain: [0.93, 0.935, 0.945], midnight: [0.035, 0.06, 0.125], evergreen: [0.03, 0.078, 0.064], bordeaux: [0.09, 0.032, 0.054] };
 
+// glow: null means the quiz's accent colour.
 const MOODS = {
-  show: { colours: FOUR, power: 0.95 },
-  calm: { colours: FOUR, power: 0.34 },
-  alarm: { colours: [ALARM, ALARM, ALARM, ALARM], power: 0.8, pulse: true },
-  dark: { colours: FOUR, power: 0.9, dark: 1 },
+  show: { glow: null, power: 1 },
+  calm: { glow: null, power: 0.5 },
+  podium: { glow: null, power: 1.25 },
+  alarm: { glow: [0.95, 0.2, 0.28], power: 0.9, pulse: true },
 };
-for (const [index, colour] of ANSWER_COLOURS.entries()) MOODS[`answer-${index}`] = { colours: [colour, colour, colour, colour], power: 1.15 };
+for (const [index, glow] of ANSWER_COLOURS.entries()) MOODS[`answer-${index}`] = { glow, power: 1.7 };
 
 const ROOM_VERTEX = 'attribute vec2 a; varying vec2 v; void main(){ v = a * .5 + .5; gl_Position = vec4(a, 0., 1.); }';
 const ROOM_FRAGMENT = `
 precision highp float;
 varying vec2 v;
-uniform vec2 uSize; uniform float uTime, uDark; uniform vec3 uColour[4]; uniform float uPower; uniform vec4 uShadow;
+uniform vec2 uSize; uniform float uTime, uBright, uPower; uniform vec3 uBase, uGlow; uniform vec4 uShadow;
 float grain(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Height of the satin: a few long, slow folds.
+float cloth(vec2 p){
+  float t = uTime * .045;
+  p = mat2(.86, -.5, .5, .86) * p;
+  p.x += .42 * sin(p.y * 1.6 + t * 1.4);
+  p.y += .26 * sin(p.x * 1.9 - t);
+  return .6 * sin(p.x * 2.3 + t * 2.) + .27 * sin(p.x * 4.9 + p.y * 1.4 - t * 1.7 + 1.7) + .1 * sin(p.x * 9.3 - p.y * 2.2 + t);
+}
 void main(){
   float aspect = uSize.x / uSize.y;
-  float reach = max(aspect * .5, .3);
   vec2 p = vec2((v.x - .5) * aspect, v.y - .5);
-  float horizon = -.27;
-  float onFloor = smoothstep(horizon + .07, horizon - .07, p.y);
+  float line = (uShadow.y - .02);
+  float onFloor = smoothstep(line + .05, line - .05, p.y) * uShadow.w;
   vec2 q = p;
-  q.y = mix(p.y, horizon + (horizon - p.y) * 1.7, onFloor); // the floor mirrors the wall
-  vec3 sum = vec3(0.); float total = 0.; vec3 beams = vec3(0.);
-  for (int i = 0; i < 4; i++) {
-    float f = float(i);
-    float x = (f / 3. - .5) * 2.1 * reach;
-    vec2 c = vec2(x + sin(uTime * .13 + f * 1.7) * .08 * reach, .12 + .22 * cos(f * 3.14159) + cos(uTime * .11 + f) * .06);
-    vec2 d = (q - c) / vec2(max(reach * .5, .24), .44);
-    float w = exp(-dot(d, d) * 1.7) * uPower;
-    sum += uColour[i] * w; total += w;
-    vec2 from = p - vec2(x * .8, .78);
-    float lean = -x * .42 + sin(uTime * .17 + f * 2.1) * .1;
-    float across = abs(from.x - from.y * -lean) / (.05 - from.y * .17);
-    beams += uColour[i] * smoothstep(1., 0., across) * smoothstep(1.35, .1, -from.y) * uPower;
-  }
-  float white = mix(.62, 1.3, onFloor); // the floor stays cleaner than the wall
-  vec3 bright = (vec3(.99) * white + sum) / (white + total);
-  bright *= 1. - .045 * exp(-pow((p.y - horizon) / .08, 2.));
-  bright = mix(bright, vec3(1.), .18);
-  vec3 night = vec3(.028, .028, .034) + sum * .1 + beams * mix(.3, .1, onFloor);
-  vec3 colour = mix(bright, night, uDark);
-  vec2 s = (p - uShadow.xy) / vec2(uShadow.z, uShadow.z * .16);
-  colour *= 1. - .34 * uShadow.w * exp(-dot(s, s) * 1.6) * (1. - uDark * .6);
-  gl_FragColor = vec4(colour + (grain(gl_FragCoord.xy) - .5) / 160., 1.);
+  q.y = mix(p.y, line + (line - p.y) * 1.6, onFloor);
+  vec2 e = vec2(.004, 0.);
+  float h = cloth(q);
+  vec3 n = normalize(vec3((h - cloth(q + e.xy)) / e.x * .3, (h - cloth(q + e.yx)) / e.x * .3, 1.));
+  vec3 lamp = normalize(vec3(-.55, .7, .62));
+  float lit = max(dot(n, lamp), 0.);
+  float shine = pow(max(dot(reflect(-lamp, n), vec3(.12, .1, .985)), 0.), 14.);
+  vec2 d = (q - vec2(.16 * aspect, .12)) / vec2(max(.62 * aspect, .5), .62);
+  float pool = exp(-dot(d, d) * 1.25);
+  vec3 dark = uBase * (.4 + 1.25 * lit) + uGlow * (shine * .3 + lit * lit * .1) * pool * uPower + uGlow * pool * .022 * uPower;
+  vec3 light = uBase * (.985 + .055 * lit) + vec3(1.) * shine * .03;
+  light = mix(light, light * (uGlow * .75 + .25), clamp((uPower - .4) * .16 * pool, 0., .3));
+  vec3 colour = mix(dark, light, uBright);
+  colour *= 1. - .3 * onFloor * (1. - uBright) * smoothstep(0., .5, line - p.y);
+  vec2 s = (p - uShadow.xy) / vec2(uShadow.z, uShadow.z * .15);
+  colour *= 1. - mix(.75, .3, uBright) * uShadow.w * exp(-dot(s, s) * 1.5);
+  colour *= 1. - .22 * (1. - uBright) * dot(v - .5, v - .5) * 2.;
+  gl_FragColor = vec4(colour + (grain(gl_FragCoord.xy) - .5) / 120., 1.);
 }`;
 
 const MARK_VERTEX = `
@@ -70,30 +69,33 @@ void main(){
 }`;
 const MARK_FRAGMENT = `
 precision highp float;
-uniform mat3 uTurn; uniform vec3 uColour[4]; uniform float uPower, uDark, uOpacity, uFlip, uFade;
+uniform mat3 uTurn; uniform vec3 uGlow; uniform float uPower, uBright, uOpacity, uFlip, uFade;
 varying vec3 vNormal, vPosition; varying vec2 vLocal; varying float vHeight;
-vec3 room(vec3 d){
-  float up = d.y * .5 + .5;
-  vec3 c = mix(mix(vec3(.5), vec3(1.), smoothstep(.25, .8, up)), mix(vec3(.03), vec3(.26), smoothstep(.2, 1., up)), uDark);
-  for (int i = 0; i < 4; i++) {
-    float x = (float(i) / 3. - .5) * 2.8;
-    float a = dot(d, normalize(vec3(x, .12 + .25 * mod(float(i), 2.), .55)));
-    c = mix(c, uColour[i] * mix(1., 1.25, uDark), smoothstep(.62, .97, a) * min(uPower + .25, 1.));
-  }
-  float box = smoothstep(.1, .06, abs(d.x + .28)) * smoothstep(.05, .25, d.y) + smoothstep(.06, .03, abs(d.x - .5)) * smoothstep(.0, .3, d.y);
-  return c + box * .9;
+float band(float x, float at, float half_, float soft){ return smoothstep(half_ + soft, half_, abs(x - at)); }
+// A photo studio to reflect: a dark room with long softboxes, and one lamp in the accent colour.
+vec3 studio(vec3 d){
+  vec3 c = mix(vec3(.012), vec3(.1), smoothstep(-.4, 1., d.y));
+  c += vec3(1.) * band(d.x, -.5, .1, .16) * smoothstep(-.5, .35, d.y) * .95;
+  c += vec3(1.) * band(d.y, .78, .1, .16) * .9;
+  c += vec3(.8) * band(d.x, .72, .035, .06) * smoothstep(-.2, .3, d.y);
+  c += uGlow * band(d.x, .32, .16, .3) * smoothstep(.35, -.55, d.y) * .75 * min(uPower, 1.3);
+  c += vec3(.22) * band(d.y, -.55, .1, .25);
+  return c;
 }
 void main(){
   vec3 n = normalize(uTurn * normalize(vNormal + vec3(-vLocal * .95, 0.) * vNormal.z));
   vec3 eye = normalize(vec3(0., 0., 4.) - vPosition);
-  if (dot(n, eye) < 0.) n = -n;
+  // At the outline a smoothed normal can point slightly away. Lean it back instead of flipping it,
+  // or the edge sparkles.
+  if (!gl_FrontFacing && dot(n, eye) < -.35) n = -n;
+  n = normalize(n - eye * min(dot(n, eye) - .02, 0.));
   vec3 r = reflect(-eye, n);
   float edge = pow(1. - max(dot(n, eye), 0.), 4.);
-  vec3 seen = room(r);
-  vec3 lacquer = vec3(.022) + seen * (.2 + .8 * edge) + pow(max(dot(r, normalize(vec3(-.35, .75, .6))), 0.), 60.) * .8;
-  vec3 chrome = seen * (.8 + .4 * edge) + .05;
-  float alpha = uOpacity * (uFlip > .5 ? .24 * clamp(1. - vHeight * uFade, 0., 1.) : 1.);
-  gl_FragColor = vec4(mix(lacquer, chrome, uDark) * alpha, alpha);
+  vec3 seen = studio(r);
+  vec3 chrome = seen * (.86 + .5 * edge) + vec3(.035);
+  vec3 lacquer = vec3(.016) + seen * (.24 + .7 * edge);
+  float alpha = uOpacity * (uFlip > .5 ? mix(.34, .2, uBright) * clamp(1. - vHeight * uFade, 0., 1.) : 1.);
+  gl_FragColor = vec4(mix(chrome, lacquer, uBright) * alpha, alpha);
 }`;
 
 // ---- Turning the flat logo outline into a solid object --------------------------------------------
@@ -199,11 +201,7 @@ function createStage() {
   const canvas = document.getElementById('stage');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   let current = 'show';
-  const setBody = (name) => {
-    current = name;
-    document.documentElement.classList.toggle('is-dark', Boolean(MOODS[name].dark));
-  };
-  const plain = { mood(name) { setBody(name); } };
+  const plain = { mood() {} };
 
   const gl = canvas?.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' });
   if (!gl) { canvas?.remove(); return plain; }
@@ -232,13 +230,22 @@ function createStage() {
     start();
   }).catch(() => {});
 
-  const now = { colours: FOUR.flat(), power: 0.95, dark: 0, x: 0, y: 0, size: 0.3, opacity: 0 };
+  const now = { base: BASES.onyx, glow: [0.9, 0.9, 0.92], power: 0.6, bright: 0, x: 0, y: 0, size: 0.3, opacity: 0 };
   let slot = null;
   let quality = 1;
   let frame = 0;
   let last = 0;
   let time = 20;
   let slow = 0;
+  let theme = { base: BASES.onyx, accent: [0.9, 0.9, 0.92], bright: 0 };
+  /** Reads the current theme from the page, so the stage always matches the stylesheet. */
+  function readTheme() {
+    const page = document.documentElement;
+    const hex = getComputedStyle(page).getPropertyValue('--accent').trim();
+    const accent = /^#[0-9a-f]{6}$/i.test(hex) ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) : [0.9, 0.9, 0.92];
+    const preset = page.dataset.theme in BASES ? page.dataset.theme : 'onyx';
+    theme = { base: BASES[preset], accent, bright: preset === 'porcelain' ? 1 : 0 };
+  }
   const pointer = { x: 0, y: 0, dx: 0, dy: 0 };
   addEventListener('pointermove', (event) => {
     pointer.x = event.clientX / innerWidth - 0.5;
@@ -255,23 +262,26 @@ function createStage() {
       moving = true;
       return next;
     };
-    now.colours = now.colours.map((value, i) => glide(value, target.colours[Math.floor(i / 3)][i % 3]));
+    now.base = now.base.map((value, i) => glide(value, theme.base[i]));
+    now.glow = now.glow.map((value, i) => glide(value, (target.glow ?? theme.accent)[i]));
     now.power = glide(now.power, target.power);
-    now.dark = glide(now.dark, target.dark ?? 0);
+    now.bright = glide(now.bright, theme.bright);
     const box = slot?.isConnected ? slot.getBoundingClientRect() : null;
     if (box?.width) {
       const place = [(box.left + box.width / 2) / innerHeight * 2 - innerWidth / innerHeight, 1 - (box.top + box.height / 2) / innerHeight * 2, Math.min(box.width, box.height) / innerHeight * 0.92];
       if (now.opacity < 0.02) [now.x, now.y, now.size] = [place[0], place[1], place[2] * 0.7];
       [now.x, now.y, now.size] = [glide(now.x, place[0]), glide(now.y, place[1]), glide(now.size, place[2])];
       now.opacity = glide(now.opacity, 1);
-    } else now.opacity = glide(now.opacity, 0);
+    } else now.opacity = Math.max(0, now.opacity - seconds * 4);
+    if (!box?.width && now.opacity > 0) moving = true;
     pointer.dx += (pointer.x - pointer.dx) * Math.min(1, seconds * 3);
     pointer.dy += (pointer.y - pointer.dy) * Math.min(1, seconds * 3);
     return moving;
   }
 
   function draw() {
-    const density = Math.min(devicePixelRatio || 1, 1.5) * quality;
+    // Chrome has very sharp highlights, so draw it a little larger than the screen and scale down.
+    const density = Math.min(Math.max(devicePixelRatio || 1, 1.25), 1.5) * quality;
     const [width, height] = [Math.round(innerWidth * density), Math.round(innerHeight * density)];
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
     const aspect = width / height;
@@ -288,8 +298,9 @@ function createStage() {
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     gl.uniform2f(room.at.uSize, width, height);
     gl.uniform1f(room.at.uTime, time);
-    gl.uniform1f(room.at.uDark, now.dark);
-    gl.uniform3fv(room.at.uColour, now.colours);
+    gl.uniform1f(room.at.uBright, now.bright);
+    gl.uniform3fv(room.at.uBase, now.base);
+    gl.uniform3fv(room.at.uGlow, now.glow);
     gl.uniform1f(room.at.uPower, now.power * pulse);
     gl.uniform4f(room.at.uShadow, now.x / 2, floor / 2, now.size * 0.42, now.opacity * (corners ? 1 : 0));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -315,11 +326,11 @@ function createStage() {
     gl.uniform1f(mark.at.uScale, now.size);
     gl.uniform1f(mark.at.uAspect, aspect);
     gl.uniform1f(mark.at.uFloor, floor);
-    gl.uniform3fv(mark.at.uColour, now.colours);
+    gl.uniform3fv(mark.at.uGlow, now.glow);
     gl.uniform1f(mark.at.uPower, now.power);
-    gl.uniform1f(mark.at.uDark, now.dark);
+    gl.uniform1f(mark.at.uBright, now.bright);
     gl.uniform1f(mark.at.uOpacity, now.opacity);
-    gl.uniform1f(mark.at.uFade, aspect < 1 ? 3 : 1); // On phones the words sit just below, so keep the reflection short.
+    gl.uniform1f(mark.at.uFade, aspect < 1 ? 6 : now.size < 0.3 ? 3.4 : 1); // Keep the reflection short when words sit just below.
     for (const flip of [1, 0]) { // The reflection first, then the mark itself.
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.uniform1f(mark.at.uFlip, flip);
@@ -341,7 +352,7 @@ function createStage() {
     frame = alive ? requestAnimationFrame(loop) : 0;
   }
   function start() {
-    if (frame || document.hidden) return;
+    if (frame || document.hidden || canvas.hidden) return;
     last = performance.now();
     slow = 0;
     frame = requestAnimationFrame(loop);
@@ -353,8 +364,11 @@ function createStage() {
 
   return {
     mood(name, nextSlot = null) {
-      setBody(name);
+      canvas.hidden = name === 'off'; // The admin pages are plain, so nothing is drawn behind them.
       slot = nextSlot;
+      if (canvas.hidden) { cancelAnimationFrame(frame); frame = 0; return; }
+      current = name;
+      readTheme();
       start();
     },
   };

@@ -1,5 +1,5 @@
 import { stage } from './stage3d.js';
-import { CROSS, TICK, connectToServer, h, icon, logo, markSlot, number, ordinal, shape, sizeClass, storage } from './ui.js';
+import { applyTheme, connectToServer, glyph, h, logo, markSlot, number, ordinal, shape, sizeClass, storage } from './ui.js';
 
 const SESSION = 'quiz.player';
 const app = document.getElementById('app');
@@ -24,12 +24,12 @@ function forget() {
 }
 
 function show(className, ...children) {
-  const mood = { 'screen-lobby': 'show', 'screen-join': 'show', 'screen-message': 'show', 'screen-final': 'dark' }[className.split(' ')[0]] ?? 'calm';
+  const mood = { 'screen-lobby': 'show', 'screen-join': 'show', 'screen-message': 'show', 'screen-final': 'podium'  }[className.split(' ')[0]] ?? 'calm';
   timers.forEach(clearInterval);
   timers = [];
   app.className = className;
   app.replaceChildren(...children.filter(Boolean));
-  stage.mood(className.includes('is-dark-stage') ? 'dark' : mood, app.querySelector('.mark-slot'));
+  stage.mood(mood, app.querySelector('.mark-slot'));
   window.scrollTo(0, 0);
 }
 
@@ -53,7 +53,7 @@ function showJoin(message = '') {
     code.focus();
   }
   const form = h('form', {
-    class: 'join glass',
+    class: 'join',
     noValidate: true,
     async onsubmit(event) {
       event.preventDefault();
@@ -74,10 +74,10 @@ function showJoin(message = '') {
       setState(reply.state);
     },
   },
-  logo(), h('h1', {}, 'Join the quiz'), known, codeField,
+  h('h1', {}, 'Join the quiz'), known, codeField,
   h('label', { htmlFor: 'name' }, 'Nickname'), name,
   problem, button);
-  show('screen-join', markSlot(), form);
+  show('screen-join', logo(), markSlot(), form);
   if (codeInLink) name.focus();
 }
 
@@ -113,6 +113,7 @@ socket.on('replaced', () => {
 function setState(next) {
   if (openElsewhere) return;
   state = next;
+  applyTheme(document.documentElement, state.theme);
   if (state.phase === 'answering') resendTap();
   const screens = { lobby: showLobby, intro: showIntro, answering: showAnswers, reveal: showResult, leaderboard: showResult, podium: showFinal };
   screens[state.phase]();
@@ -124,7 +125,7 @@ const statusBar = () => h('header', { class: 'status' },
 
 const questionHead = () => h('div', { class: 'question-head' },
   h('span', {}, `Question ${state.questionNumber} of ${state.questionCount}`),
-  state.question.double && h('span', { class: 'double slab' }, 'Double points'));
+  state.question.double && h('span', { class: 'double' }, 'Double points'));
 
 /** A bar that empties over the time left. The server decides when time is really up. */
 function timeBar() {
@@ -187,19 +188,19 @@ function resendTap() {
 
 /** A thick coin made of stacked discs, with the verdict on its face. */
 const coin = (face) => h('div', { class: 'coin-space', 'aria-hidden': 'true' },
-  h('div', { class: 'coin' }, Array.from({ length: 9 }, (_, layer) => h('i', { style: { '--layer': layer } }, layer === 0 && face))));
+  h('div', { class: 'coin' }, Array.from({ length: 7 }, (_, layer) => h('i', { style: { '--layer': layer } }, layer === 0 && face))));
 
 function showResult() {
   const { outcome, points, rightAnswer, rightIndex } = state.result;
   const words = {
-    right: 'Right!',
+    right: 'Correct',
     wrong: 'Not this time',
     'no-answer': 'No answer sent',
     'joined-late': 'You joined just in time for the next one',
   };
   show(`screen-result is-${outcome}`, statusBar(),
     h('div', { class: 'verdict', role: 'status' },
-      outcome === 'joined-late' ? markSlot() : coin(icon(outcome === 'right' ? TICK : CROSS, 'mark')),
+      outcome === 'joined-late' ? markSlot() : coin(glyph({ right: 'check', wrong: 'close', 'no-answer': 'dash' }[outcome], 'mark')),
       h('h1', {}, words[outcome]),
       h('p', { class: 'gain' }, `+${number(points)}`)),
     outcome !== 'right' && h('p', { class: 'right-answer' }, h('span', {}, 'Right answer'), h('strong', { class: `slab colour-${rightIndex}` }, shape(rightIndex), h('span', {}, rightAnswer))),
@@ -212,7 +213,7 @@ function showFinal() {
   // Hold back until the big screen has revealed first place.
   const wait = 6500 - state.elapsedMs;
   if (wait > 0) {
-    show('screen-lobby is-dark-stage', markSlot(), h('h1', {}, 'Who won?'), h('p', {}, 'Watch the big screen.'));
+    show('screen-lobby', markSlot(), h('h1', {}, 'Who won?'), h('p', {}, 'Watch the big screen.'));
     const shown = state;
     timers.push(setTimeout(() => { if (state === shown || !session) finish(shown); }, wait));
   } else finish(state);
