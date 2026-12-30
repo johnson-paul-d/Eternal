@@ -1,12 +1,13 @@
 // The gallery wall: the portrait in the middle, and every message arranged around it.
 import { confirmBox, h, spaced } from './common.js';
-import { FACES } from './draw.js';
 import { polish, wrap } from './text.js';
 
 const SIZES = [46, 41, 36, 32, 28.5, 25.5, 23, 21, 19, 17.5, 16, 15, 14]; // pixels on a 1920 x 1080 screen
 const PAGE_MS = 15_000;
 const SPOTLIGHT_MS = 7_000;
 const pen = document.createElement('canvas').getContext('2d');
+// The wall's own typefaces, read from the stylesheet so that measuring and showing can never disagree.
+const face = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`);
 
 /**
  * Draws one board inside `root`. onRemove(id) is called after the host confirms.
@@ -36,10 +37,10 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
   // ---- Working out where everything goes ----
 
   function measureNote({ text, author }, size, width) {
-    pen.font = `400 ${size}px ${FACES.text}`;
+    pen.font = `400 ${size}px ${face('text')}`;
     const lines = wrap(polish(text), width, (part) => pen.measureText(part).width);
     const small = Math.max(size * 0.6, 12.5 * unit());
-    pen.font = `600 ${small}px ${FACES.sans}`;
+    pen.font = `600 ${small}px ${face('sans')}`;
     const names = author ? wrap(author, width, (part) => pen.measureText(part).width) : [];
     const height = size * 0.75 + lines.length * size * 1.34 + (names.length ? small * 0.45 + names.length * small * 1.35 : 0);
     return { lines, names, small, height };
@@ -159,7 +160,7 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
     let size = 34 * unit();
     let lines;
     for (; size > 15 * unit(); size -= unit()) {
-      pen.font = `400 ${size}px ${FACES.display}`;
+      pen.font = `400 ${size}px ${face('display')}`;
       lines = wrap(text, box.width, (part) => pen.measureText(part).width, { balance: true });
       if (lines.length * size * 1.24 + 30 * unit() <= box.height) break;
     }

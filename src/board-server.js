@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { Board, checkDetails } from './board.js';
 
 const PAGES = fileURLToPath(new URL('../public/board', import.meta.url));
+const CUTOUT = fileURLToPath(new URL('.', import.meta.resolve('@mediapipe/selfie_segmentation')));
 const MAX_BOARDS = 5;
 const MAX_WAITING_PHOTOS = 5;
 const MAX_PHOTO = '3mb';
@@ -40,6 +41,13 @@ export function mountBoard(app, { hostPassword, clock }) {
   // ---- Pages and photos ----
 
   const router = express.Router();
+  // Cutting the person out of the photo runs as WebAssembly in the host's own browser. Only this page may do so.
+  router.use((req, res, next) => {
+    const policy = res.get('Content-Security-Policy');
+    if (policy && req.path === '/host') res.set('Content-Security-Policy', policy.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'"));
+    next();
+  });
+  router.use('/cutout', express.static(CUTOUT, { maxAge: '7d', index: false }));
   router.get('/', (req, res) => res.sendFile('index.html', { root: PAGES }));
   router.get('/host', (req, res) => res.sendFile('host.html', { root: PAGES }));
 

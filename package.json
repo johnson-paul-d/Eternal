@@ -16,6 +16,7 @@
     "e2e:board": "node e2e/board.js"
   },
   "dependencies": {
+    "@mediapipe/selfie_segmentation": "0.1.1675465747",
     "express": "^5.3.0",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.4"

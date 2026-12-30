@@ -1,7 +1,7 @@
 import { confirmBox, connectToBoard, h, lengthOf, loadPicture, logo, notice, randomHex, storage, useColours } from './common.js';
 import { accentFrom } from './photo.js';
 
-const LIMIT = 200;
+const LIMIT = 60; // short lines stay big and bold on the poster
 const MOST = 5;
 const SEAT = 'photoboard.person'; // { code, secret }
 const DRAFT = 'photoboard.draft'; // { code, text, author, editing }
@@ -67,7 +67,7 @@ function showBoard() {
 
   const photo = h('img', { class: 'portrait', src: state.photoUrl, alt: `Photo of ${state.name}` });
   loadPicture(state.photoUrl).then((picture) => useColours(accentFrom(picture))).catch(() => {});
-  const text = h('textarea', { id: 'text', rows: 4, value: draft.text, oninput: changed, enterKeyHint: 'enter' });
+  const text = h('textarea', { id: 'text', rows: 2, value: draft.text, placeholder: 'Short and punchy, like \u201cAlways the calm one\u201d', oninput: changed, enterKeyHint: 'enter' });
   const author = h('input', { id: 'author', value: draft.author, autocomplete: 'off', maxLength: 60, placeholder: 'Anonymous', oninput: changed });
   const left = h('span', { class: 'left', 'aria-live': 'polite' });
   const problem = h('p', { class: 'problem', role: 'alert' });

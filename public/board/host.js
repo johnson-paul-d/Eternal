@@ -1,5 +1,6 @@
 import { confirmBox, connectToBoard, h, loadPicture, logo, notice, plural, storage, useColours } from './common.js';
-import { drawScene, drawWords, textMeasure } from './draw.js';
+import { cutOut, prepare } from './cutout.js';
+import { drawScene, drawWords, loadFonts, matchPalette, PALETTES, textMeasure } from './draw.js';
 import { makePdf } from './pdf.js';
 import { composePoster, PAGE } from './poster.js';
 import { accentFrom, cropBox, exportCrop, openPhoto, PHOTO_SHAPE } from './photo.js';
@@ -37,7 +38,7 @@ function showLogin() {
   const problem = h('p', { class: 'problem', role: 'alert' });
   const button = h('button', { class: 'solid' }, 'Sign in');
   app.className = 'login';
-  app.replaceChildren(logo(), h('h1', {}, 'Photo Board'), h('p', { class: 'lead' }, 'One portrait, everyone’s words, and a film poster to give away.'),
+  app.replaceChildren(logo(), h('h1', {}, 'Photo Board'), h('p', { class: 'lead' }, 'One person, everyone’s words, and a poster with real character.'),
     h('form', {
       async onsubmit(event) {
         event.preventDefault();
@@ -66,7 +67,7 @@ function showSetup() {
   const canvas = h('canvas', { width: 880, height: 880 / PHOTO_SHAPE, tabIndex: 0, role: 'img', 'aria-label': 'Photo crop. Drag to move it, or use the arrow keys.', hidden: true });
   const zoom = h('input', { type: 'range', id: 'zoom', min: '1', max: '3', step: '0.01', value: '1', oninput: () => { crop.zoom = Number(zoom.value); paint(); } });
   const tools = h('div', { class: 'crop-tools', hidden: true }, h('label', { htmlFor: 'zoom' }, 'Zoom'), zoom, h('label', { class: 'plain', htmlFor: 'photo' }, 'Change photo'));
-  const guide = h('p', { class: 'hint', hidden: true }, 'Drag to move. Keep the face in the upper two thirds: the poster fades to dark below it.');
+  const guide = h('p', { class: 'hint', hidden: true }, 'Drag to move. The person is cut out for the poster, so show them clearly, from the waist up if you can.');
   const empty = h('label', { class: 'drop', htmlFor: 'photo' }, h('strong', {}, 'Add a photo'), h('span', {}, 'Drop it here or click to choose. JPG, PNG or WebP.'));
   const frame = h('div', {
     class: 'frame',
@@ -192,6 +193,7 @@ async function showBoard(state) {
   app.className = 'board';
   app.replaceChildren(h('header', { class: 'bar' }, logo(), count, h('div', { class: 'actions' }, end, lock, generate)));
   paintBar();
+  setTimeout(prepare, 1500); // Loads the cut-out tool in the background, ready for the poster.
   wall?.close();
   wall = openWall({
     root: app, state: board, joinUrl, qr,
@@ -219,41 +221,75 @@ function fileName({ name, headline }) {
   return `${`${name} ${headline}`.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}-poster-${day}.pdf`;
 }
 
+let cutFor = null; // { photoUrl, person } so the same photo is only cut out once
+
 async function showPoster() {
   const { name, headline, messages, photoUrl } = board; // A snapshot: later messages go in the next poster.
-  const status = h('p', { class: 'count', role: 'status' }, 'Composing the poster');
+  const status = h('p', { class: 'count', role: 'status' }, 'Cutting out the photo');
   const place = h('div', { class: 'easel' });
   const save = h('a', { class: 'solid is-waiting', role: 'button', 'aria-disabled': 'true' }, 'Preparing');
+  const swatches = h('fieldset', { class: 'swatches', hidden: true }, h('legend', {}, 'Colour'), PALETTES.map((palette, i) => h('label', { style: { '--swatch': palette.wall }, title: palette.name },
+    h('input', { type: 'radio', name: 'palette', value: String(i), 'aria-label': palette.name, onchange: () => paint(i) }))));
   let url = null;
   let open = true;
+  let turn = 0;
   const box = h('dialog', { class: 'keepsake' },
-    h('header', { class: 'bar' }, h('button', { class: 'plain', onclick: () => box.close() }, 'Back to the board'), status, h('div', { class: 'actions' }, save)), place);
-  box.addEventListener('close', () => { open = false; box.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 60_000); });
+    h('header', { class: 'bar' }, h('button', { class: 'plain', onclick: () => box.close() }, 'Back to the board'), status, h('div', { class: 'actions' }, swatches, save)), place);
+  box.addEventListener('close', () => { open = false; box.remove(); if (url) { const old = url; setTimeout(() => URL.revokeObjectURL(old), 60_000); } });
   document.body.append(box);
   box.showModal();
+
+  let person;
+  let poster;
+  let framed = false;
   try {
     const photo = await loadPicture(photoUrl);
+    if (cutFor?.photoUrl !== photoUrl) {
+      try { cutFor = { photoUrl, person: await cutOut(photo) }; } catch (error) { console.warn(error.message); cutFor = { photoUrl, person: null }; }
+    }
+    framed = !cutFor.person;
+    person = framed ? photo : cutFor.person.canvas;
+    status.textContent = 'Arranging the messages';
     const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-    const poster = composePoster({ name, headline, date, messages, measure: textMeasure() });
-    window.lastPoster = { poster, messages }; // Lets the automated check confirm that nothing is missing.
-    const dotsPerMm = Math.min(7, innerHeight * 0.86 / PAGE.height * (devicePixelRatio || 1) * 1.25);
-    const sheet = drawScene({ photo, poster, colours, dotsPerMm });
-    await drawWords(sheet, poster, { colours, dotsPerMm, over: true });
-    sheet.className = 'sheet';
-    sheet.setAttribute('role', 'img');
-    sheet.setAttribute('aria-label', `Poster for ${name} with ${plural(messages.length, 'message')}`);
-    place.append(sheet);
-    const file = await makePdf({ poster, photo, colours, title: `${name}. ${headline}`, onProgress: (step) => { status.textContent = step; } });
-    if (!open) return;
-    url = URL.createObjectURL(file);
-    Object.assign(save, { href: url, download: fileName({ name, headline }), textContent: 'Download PDF' });
-    save.classList.remove('is-waiting');
-    save.removeAttribute('aria-disabled');
-    status.textContent = poster.size < 7
-      ? `${plural(messages.length, 'message')} on one page. The words are small, so print it at A2 or larger.`
-      : `${plural(messages.length, 'message')} on one A3 page. It also prints well at A4 and A2.`;
-    save.focus({ focusVisible: false });
-  } catch (error) {
+    await loadFonts(name, headline, date, ...messages.flatMap((m) => [m.text, m.author]));
+    poster = composePoster({ name, headline, date, messages, measure: textMeasure(), person: framed ? null : { aspect: person.width / person.height, ...cutFor.person } });
+    window.lastPoster = { poster, messages, framed }; // Lets the automated check confirm that nothing is missing.
+  } catch (error) { failed(error); return; }
+  const first = framed ? 0 : matchPalette(person);
+  swatches.hidden = false;
+  swatches.querySelectorAll('input')[first].checked = true;
+  await paint(first);
+
+  /** Draws the poster in one colour, shows it, then makes the PDF. A newer choice replaces an older one. */
+  async function paint(index) {
+    const mine = ++turn;
+    const palette = PALETTES[index];
+    save.classList.add('is-waiting');
+    save.setAttribute('aria-disabled', 'true');
+    save.removeAttribute('href');
+    save.textContent = 'Preparing';
+    try {
+      const dotsPerMm = Math.min(7, innerHeight * 0.86 / PAGE.height * (devicePixelRatio || 1) * 1.25);
+      const sheet = drawScene({ person, poster, palette, dotsPerMm });
+      await drawWords(sheet, poster, { palette, dotsPerMm, over: true });
+      if (!open || mine !== turn) return;
+      sheet.className = 'sheet';
+      sheet.setAttribute('role', 'img');
+      sheet.setAttribute('aria-label', `${palette.name} poster for ${name} with ${plural(messages.length, 'message')}`);
+      place.replaceChildren(sheet);
+      const file = await makePdf({ poster, person, palette, title: `${name}. ${headline}`, onProgress: (step) => { if (mine === turn) status.textContent = step; } });
+      if (!open || mine !== turn) return;
+      if (url) URL.revokeObjectURL(url);
+      url = URL.createObjectURL(file);
+      Object.assign(save, { href: url, download: fileName({ name, headline }), textContent: 'Download PDF' });
+      save.classList.remove('is-waiting');
+      save.removeAttribute('aria-disabled');
+      status.textContent = framed ? 'No person could be cut out of this photo, so it is shown as a print.'
+        : poster.size < 9 ? `${plural(messages.length, 'message')} on one page. The writing is small, so print it at A2 or larger.`
+          : `${plural(messages.length, 'message')} on one A3 page. It also prints well at A4 and A2.`;
+    } catch (error) { if (mine === turn) failed(error); }
+  }
+  function failed(error) {
     console.error(error);
     status.textContent = 'The poster could not be made. Go back and try again.';
     save.textContent = 'Not available';

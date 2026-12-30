@@ -45,6 +45,8 @@ async function shot(page, name, { hides = false } = {}) {
       return { text: el.textContent.trim().slice(0, 40), left, top, right, bottom, colour: style.color, size: parseFloat(style.fontSize), group, note: Boolean(el.closest('.note')) };
     });
   });
+  const spills = await page.evaluate(() => [...document.querySelectorAll('.note')].filter((note) => note.scrollWidth > note.clientWidth + 2).map((note) => note.textContent.slice(0, 40)));
+  spills.forEach((text) => problems.push(`${name}: "${text}" is wider than its column`));
   const view = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, wide: document.documentElement.scrollWidth, tall: document.documentElement.scrollHeight, board: Boolean(document.querySelector('.board')), portrait: document.querySelector('.wall .portrait')?.getBoundingClientRect().toJSON() }));
   const png = await page.screenshot({ path: `${SHOTS}${name}.png` });
   if (view.wide > view.width + 1) problems.push(`${name}: the page is wider than the screen`);
@@ -125,7 +127,7 @@ try {
   await ana.getByLabel('Your words for Priya').waitFor();
   await ana.waitForTimeout(400);
   await shot(ana, '06-phone-write');
-  await ana.getByLabel('Your words for Priya').fill('x'.repeat(205));
+  await ana.getByLabel('Your words for Priya').fill('x'.repeat(65));
   await ana.getByText('5 too many').waitFor();
   await ana.getByLabel('Your words for Priya').fill('You made Mondays worth turning up fr.');
   await ana.reload(); // An unsent draft survives a refresh.
@@ -196,9 +198,14 @@ try {
   await host.getByRole('button', { name: 'Reopen board' }).click();
   await host.getByRole('button', { name: 'Generate poster' }).click();
   const save = host.getByRole('button', { name: 'Download PDF' });
-  await save.waitFor({ timeout: 40_000 });
+  await save.waitFor({ timeout: 60_000 });
   await host.waitForTimeout(1200);
   await shot(host, '13-host-poster', { hides: true });
+  assert.equal(await host.evaluate(() => window.lastPoster.framed), false, 'the person was cut out');
+  await host.getByRole('radio', { name: 'Sky' }).check({ force: true });
+  await host.locator('.sheet[aria-label^="Sky"]').waitFor();
+  await save.waitFor({ timeout: 60_000 });
+  await shot(host, '13b-host-poster-sky', { hides: true });
   const [download] = await Promise.all([host.waitForEvent('download'), save.click()]);
   assert.match(download.suggestedFilename(), /^priya-raman-farewell-and-thank-you-poster-\d{4}-\d\d-\d\d\.pdf$/);
   const pdf = await readFile(await download.path());
@@ -220,33 +227,31 @@ try {
   const raw = pdf.toString('latin1');
   assert.equal((raw.match(/\/Type \/Page /g) ?? []).length, 1, 'one page');
   assert.match(raw, /\/MediaBox \[0 0 841\.89 1190\.551\]/, 'A3 portrait');
-  // The film grade must never lighten, darken or bleach anyone's skin. Tried on faces from very light to very dark.
+  // Nobody's skin is lightened or darkened on the way to the poster. Tried from very light to very dark.
   const skin = await host.evaluate(async () => {
-    const { drawScene, textMeasure } = await import('/board/draw.js');
-    const { composePoster } = await import('/board/poster.js');
-    const { accentFrom } = await import('/board/photo.js');
-    const poster = composePoster({ name: 'Test', headline: 'Test', date: '', messages: [{ id: 'a', author: '', text: 'Hello there' }], measure: textMeasure() });
+    const { drawScene, PALETTES } = await import('/board/draw.js');
+    const { poster } = window.lastPoster;
     return ['#f1d3bd', '#d9a27e', '#b07850', '#8a5738', '#5f3a25', '#432718'].map((tone) => {
-      const photo = Object.assign(document.createElement('canvas'), { width: 800, height: 1000 });
-      const pen = photo.getContext('2d');
-      pen.fillStyle = '#5c7f86'; pen.fillRect(0, 0, 800, 1000);
-      pen.fillStyle = tone; pen.beginPath(); pen.ellipse(400, 400, 150, 200, 0, 0, 7); pen.fill();
-      const dotsPerMm = 2;
-      const scene = drawScene({ photo, poster, colours: accentFrom(photo), dotsPerMm });
-      const place = (x, y) => [(poster.photo.x + poster.photo.width * x) * dotsPerMm, (poster.photo.y + poster.photo.height * y) * dotsPerMm];
-      const average = (context, x, y) => { const { data } = context.getImageData(x - 12, y - 12, 24, 24); const sum = [0, 0, 0]; for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += data[i + c] / (data.length / 4); return sum; };
-      const before = average(pen, 400, 400);
-      const after = average(scene.getContext('2d'), ...place(0.5, 0.4));
-      const light = ([a, b, c]) => a * 0.299 + b * 0.587 + c * 0.114;
-      const rich = (v) => (Math.max(...v) - Math.min(...v)) / Math.max(...v);
-      return { tone, brightness: light(after) / light(before), colour: rich(after) / rich(before) };
+      const person = Object.assign(document.createElement('canvas'), { width: 400, height: 500 });
+      const pen = person.getContext('2d');
+      pen.fillStyle = tone; pen.fillRect(0, 0, 400, 500);
+      const scene = drawScene({ person, poster, palette: PALETTES[0], dotsPerMm: 1.5 }).getContext('2d');
+      const { data } = scene.getImageData((poster.figure.x + poster.figure.width / 2) * 1.5 - 10, (poster.figure.y + poster.figure.height * 0.4) * 1.5 - 10, 20, 20);
+      const after = [0, 1, 2].map((c) => data.filter((_, i) => i % 4 === c).reduce((s, v) => s + v, 0) / (data.length / 4));
+      const before = [1, 3, 5].map((i) => parseInt(tone.slice(i, i + 2), 16));
+      return { tone, change: Math.max(...after.map((v, c) => Math.abs(v - before[c]))) };
     });
   });
-  for (const { tone, brightness, colour } of skin) {
-    assert.ok(brightness > 0.92 && brightness < 1.08, `skin ${tone} keeps its brightness (${brightness.toFixed(2)})`);
-    assert.ok(colour > 0.88 && colour < 1.12, `skin ${tone} keeps its colour (${colour.toFixed(2)})`);
-  }
-  if (process.env.SHOW) console.log(skin.map((s) => `${s.tone} brightness ${s.brightness.toFixed(2)} colour ${s.colour.toFixed(2)}`).join('\n'));
+  for (const { tone, change } of skin) assert.ok(change < 6, `skin ${tone} changed by ${change.toFixed(1)}`);
+
+  // A photo with nobody in it still makes a poster, as a print taped to the wall.
+  const empty = await host.evaluate(async () => {
+    const { cutOut } = await import('/board/cutout.js');
+    const blank = Object.assign(document.createElement('canvas'), { width: 400, height: 500 });
+    blank.getContext('2d').fillRect(0, 0, 400, 500);
+    return cutOut(blank).then(() => 'found someone', (error) => error.message);
+  });
+  assert.match(empty, /No person/);
   await host.getByRole('button', { name: 'Back to the board' }).click();
 
   // 60 messages still fit on one screen. More than that turn over like pages.

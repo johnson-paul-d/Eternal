@@ -2,7 +2,7 @@
 // Nothing here knows about sockets, HTTP or the quiz.
 
 export const BOARD_LIMITS = {
-  name: 40, headline: 60, author: 40, message: 200, perPerson: 5, messages: 150, people: 200,
+  name: 40, headline: 60, author: 40, message: 60, perPerson: 5, messages: 150, people: 200,
 };
 
 // Invisible direction marks and control characters could garble the wall and the PDF.

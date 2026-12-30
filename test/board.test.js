@@ -23,7 +23,7 @@ test('board: messages are tidied, limited and shown with their author', () => {
   const ana = person(1);
   assert.match(board.post(ana, { author: 'x'.repeat(41), text: 'Hi' }).error, /your name/);
   assert.match(board.post(ana, { author: 'Ana', text: ' \n ' }).error, /Write a message/);
-  assert.match(board.post(ana, { author: 'Ana', text: 'x'.repeat(201) }).error, /200 characters/);
+  assert.match(board.post(ana, { author: 'Ana', text: 'x'.repeat(61) }).error, /60 characters/);
   assert.match(board.post(ana, { author: 'Ana', text: { a: 1 } }).error, /Write a message/);
   assert.ok(board.post(ana, { author: ' Ana ', text: 'Well\n done\u202e! ' }).id);
   assert.deepEqual(board.hostView().messages.map((m) => [m.author, m.text]), [['Ana', 'Well done!']]);
@@ -40,7 +40,7 @@ test('board: names are optional, and an unsigned message says nothing about who 
 test('board: emoji, Tamil and Hindi are counted as people see them, and HTML stays as text', () => {
   const { board, person } = makeBoard();
   assert.equal(lengthOf('👩‍👩‍👧‍👦'), 1);
-  assert.ok(board.post(person(1), { author: 'A', text: '🎉'.repeat(200) }).id);
+  assert.ok(board.post(person(1), { author: 'A', text: '🎉'.repeat(60) }).id);
   assert.ok(board.post(person(1), { author: 'A', text: 'நன்றி வணக்கம்' }).id);
   assert.ok(board.post(person(1), { author: 'A', text: '<img src=x onerror=alert(1)>' }).id);
   assert.equal(board.hostView().messages[2].text, '<img src=x onerror=alert(1)>');

@@ -30,18 +30,18 @@ function layers(canvas) {
 const pdfString = (value) => `<FEFF${[...Array(value.length).keys()].map((i) => value.charCodeAt(i).toString(16).padStart(4, '0')).join('')}>`;
 
 /** onProgress(words) is called as each part is made. Returns a Blob. */
-export async function makePdf({ poster, photo, colours, title, onProgress = () => {} }) {
-  onProgress('Grading the photo');
+export async function makePdf({ poster, person, palette, title, onProgress = () => {} }) {
+  onProgress('Painting the poster');
   await pause();
-  const scene = drawScene({ photo, poster, colours, dotsPerMm: PICTURE_DOTS });
+  const scene = drawScene({ person, poster, palette, dotsPerMm: PICTURE_DOTS });
   const jpeg = new Uint8Array(await (await new Promise((resolve) => scene.toBlob(resolve, 'image/jpeg', 0.9))).arrayBuffer());
   const picture = { width: scene.width, height: scene.height };
   scene.width = 0; // Hands the memory back at once.
 
-  onProgress('Setting the words');
+  onProgress('Writing the messages');
   await pause();
   const canvas = document.createElement('canvas');
-  await drawWords(canvas, poster, { colours, dotsPerMm: WORD_DOTS });
+  await drawWords(canvas, poster, { palette, dotsPerMm: WORD_DOTS });
   const { colour, alpha } = layers(canvas);
   const words = { width: canvas.width, height: canvas.height };
   canvas.width = 0;

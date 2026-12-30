@@ -90,9 +90,5 @@ export function accentFrom(image) {
   while ((1.05) / (brightness(fromOklch(lightness, chroma, hue)) + 0.05) < 5.2) lightness -= 0.01;
   return {
     accent: css(fromOklch(lightness, chroma, hue)), // text on white
-    // For the poster, as [red, green, blue].
-    night: fromOklch(0.13, Math.min(chroma * 0.35, 0.03), hue), // nearly black, with a hint of the photo
-    glow: fromOklch(0.6, Math.min(chroma * 1.1, 0.12), hue), // stage light
-    pale: fromOklch(0.86, Math.min(chroma * 0.6, 0.055), hue), // small type on the dark
   };
 }
