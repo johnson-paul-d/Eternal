@@ -6,7 +6,7 @@ test('bulk paste: reads the example line', () => {
   const { questions, problems } = parseBulk('How many bits are in a byte? | 4 | *8 | 16 | 32');
   assert.deepEqual(problems, []);
   assert.deepEqual(questions, [{
-    text: 'How many bits are in a byte?', answers: ['4', '8', '16', '32'], correct: 1, timeLimit: 20, double: false, image: '',
+    kind: 'choice', text: 'How many bits are in a byte?', answers: ['4', '8', '16', '32'], correct: 1, timeLimit: 20, double: false, image: '',
   }]);
 });
 
@@ -22,6 +22,14 @@ test('questions: blank slots are dropped and the right answer follows', () => {
   const { question, errors } = checkQuestion({ text: 'Q', answers: ['', 'A', '', 'B'], correct: 3, timeLimit: 30 });
   assert.deepEqual(errors, []);
   assert.deepEqual([question.answers, question.correct], [['A', 'B'], 1]);
+});
+
+test('questions: the messages match what the host sees', () => {
+  const problems = (change) => checkQuestion({ text: 'Q', answers: ['A', 'B', '', ''], correct: 0, timeLimit: 20, ...change }).errors;
+  assert.deepEqual(problems({}), []);
+  assert.deepEqual(problems({ answers: ['', '', '', ''] }), ['Add at least 2 answers.'], 'A is ticked, so do not ask to mark one');
+  assert.deepEqual(problems({ correct: 3 }), ['The answer marked as right is empty.']);
+  assert.deepEqual(problems({ correct: -1 }), ['Mark which answer is right.']);
 });
 
 test('questions: bad input is refused', () => {

@@ -1,47 +1,52 @@
 // The quiz builder: question list on the left, the question itself in the middle, options on the right.
 import { dragSource, fileDrop, sortable } from './drag.js';
+import { segmented, toggle } from './fields.js';
 import { readPicture } from './images.js';
-import { LIMITS, READING_TIMES, THEMES, TIME_LIMITS, checkQuestion, checkQuiz, newQuestion, parseBulk } from './quiz-format.js';
+import { LIMITS, READING_TIMES, THEMES, TIME_LIMITS, checkQuestion, checkQuiz, isInfoSlide, newQuestion, parseBulk } from './quiz-format.js';
 import { getQuiz, saveQuizzes } from './quizzes.js';
-import { applyTheme, confirmBox, glyph, gripDots, h, notice, openBox, plural, shape, shapeName } from './ui.js';
+import { openSlideEditor } from './slide-editor.js';
+import { customise, newSlide } from './slide-layouts.js';
+import { rightToggle } from './slide.js';
+import { thumbnail } from './thumbnail.js';
+import { LETTERS, applyTheme, glyph, gripDots, h, notice, openBox, plural, shape } from './ui.js';
 
-const LETTERS = ['A', 'B', 'C', 'D'];
 const THEME_NAMES = { onyx: 'Onyx', porcelain: 'Porcelain', midnight: 'Midnight', evergreen: 'Evergreen', bordeaux: 'Bordeaux' };
 const THEME_ACCENTS = { onyx: '#e4e4e8', porcelain: '#17181c', midnight: '#8fb1ff', evergreen: '#7fd6b0', bordeaux: '#f2a0b4' };
 
 const BLOCKS = [
-  { id: 'choice', icon: 'grid', label: 'Multiple choice', make: () => newQuestion() },
-  { id: 'truefalse', icon: 'half', label: 'True or false', make: () => ({ ...newQuestion(), answers: ['True', 'False'] }) },
-  { id: 'picture', icon: 'picture', label: 'Picture', make: () => newQuestion(), then: 'browse' },
+  { icon: 'grid', label: 'Multiple choice', make: () => newQuestion() },
+  { icon: 'half', label: 'True or false', make: () => ({ ...newQuestion(), answers: ['True', 'False'] }) },
+  { icon: 'picture', label: 'Picture question', make: () => newQuestion(), browse: true },
+  { icon: 'photos', label: 'Picture answers', make: () => newQuestion('pictures') },
+  { icon: 'canvas', label: 'Custom slide', make: newSlide },
 ];
 
-/** A small picture of a question, used in the question list and on the quiz cards. */
-export function thumbnail(question) {
-  return h('div', { class: 'thumb' },
-    question?.image && h('img', { src: question.image, alt: '', referrerPolicy: 'no-referrer', onerror: (event) => event.target.remove() }),
-    h('p', {}, question?.text || 'New question'),
-    h('div', { class: 'thumb-answers' }, (question?.answers ?? ['', '']).map((_, i) => h('i', { class: `colour-${i}` }))));
-}
+/** The lists that hold one entry per answer. They always change together. */
+const answerLists = (question) => [question.answers, question.pictures, question.colours].filter(Array.isArray);
+const addSlot = (question) => answerLists(question).forEach((list) => list.push(''));
 
 /** Opens the builder in `root`. Every change is saved straight away. Returns { close, refresh }. */
 export function openBuilder({ root, quizId, onExit, onGenerate }) {
   const quiz = getQuiz(quizId);
-  for (const question of quiz.questions) while (question.answers.length < 2) question.answers.push('');
   if (!quiz.questions.length) quiz.questions.push(newQuestion());
+  for (const question of quiz.questions) while (question.kind !== 'custom' && question.answers.length < 2) addSlot(question);
   let selected = 0;
   let tab = 'question';
+  let editor = null; // The free canvas, while a custom slide is open.
   const current = () => quiz.questions[selected];
 
   // ---- Saving and undo ----
 
-  // Pictures are large, so history keeps each one once and refers to it by number.
+  // Pictures are large, so history keeps each one once and refers to it by number. The height of a
+  // text box is left out: it is measured from the words, so on its own it is not a change.
   const pictures = [];
   const pack = (key, value) => {
-    if (key !== 'image' || !value.startsWith('data:')) return value;
+    if (value?.type === 'text' && 'size' in value) return { ...value, h: undefined };
+    if (typeof value !== 'string' || !value.startsWith('data:')) return value;
     if (!pictures.includes(value)) pictures.push(value);
-    return `#${pictures.indexOf(value)}`;
+    return `\u0001${pictures.indexOf(value)}`;
   };
-  const unpack = (key, value) => (key === 'image' && value.startsWith('#') ? pictures[Number(value.slice(1))] : value);
+  const unpack = (key, value) => (typeof value === 'string' && value.startsWith('\u0001') ? pictures[Number(value.slice(1))] : value);
   const snapshot = () => JSON.stringify({ title: quiz.title, questions: quiz.questions, theme: quiz.theme, settings: quiz.settings }, pack);
   let present = snapshot();
   const past = [];
@@ -59,9 +64,9 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     present = now;
     paintHistory();
   }
-  function flush() {
+  async function flush() {
     clearTimeout(saveTimer);
-    const ok = saveQuizzes();
+    const ok = await saveQuizzes();
     status.textContent = ok ? 'Saved in this browser' : 'This browser is out of space. Export the quiz, or remove some pictures.';
     status.classList.toggle('is-bad', !ok);
   }
@@ -99,6 +104,7 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     if (quiz.questions.length >= LIMITS.questions) { notice(`A quiz can have ${LIMITS.questions} questions.`); return false; }
     quiz.questions.splice(at, 0, make());
     selected = at;
+    tab = 'question';
     changed();
     paintAll();
     rail.children[at]?.scrollIntoView({ block: 'nearest' });
@@ -110,39 +116,79 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     selected = quiz.questions.indexOf(chosen);
     changed();
     paintRail();
-    say(`Question moved to position ${to + 1} of ${quiz.questions.length}.`);
+    say(`Moved to position ${to + 1} of ${quiz.questions.length}.`);
     if (keyboard) rail.children[to].querySelector('.grip').focus();
   }
   function removeQuestion(index) {
     if (quiz.questions.length === 1) { notice('A quiz needs at least one question.'); return; }
-    quiz.questions.splice(index, 1);
+    const [gone] = quiz.questions.splice(index, 1);
     if (selected >= index && selected > 0) selected -= 1;
     changed();
     paintAll();
-    notice('Question deleted.', { label: 'Undo', run: undo });
+    notice(gone.kind === 'custom' ? 'Slide deleted.' : 'Question deleted.', { label: 'Undo', run: undo });
   }
   function moveAnswer(from, to, { keyboard } = {}) {
     const question = current();
-    const right = question.answers.map((_, i) => i === question.correct);
-    question.answers.splice(to, 0, ...question.answers.splice(from, 1));
-    right.splice(to, 0, ...right.splice(from, 1));
-    question.correct = right.indexOf(true);
+    const order = question.answers.map((_, i) => i);
+    order.splice(to, 0, ...order.splice(from, 1));
+    for (const list of answerLists(question)) list.splice(0, list.length, ...order.map((i) => list[i]));
+    question.correct = order.indexOf(question.correct);
     changed();
     paintCanvas();
-    paintRail();
+    updateThumb();
     say(`Answer moved to position ${LETTERS[to]}.`);
-    if (keyboard) canvas.querySelectorAll('.tile-edit .grip')[to].focus();
+    if (keyboard) canvas.querySelectorAll('.answer-tile .grip')[to].focus();
   }
-  async function setPicture(file) {
+  function removeAnswer(index) {
+    const question = current();
+    answerLists(question).forEach((list) => list.splice(index, 1));
+    if (question.correct === index) question.correct = -1;
+    else if (question.correct > index) question.correct -= 1;
+    changed();
+    paintCanvas();
+    updateThumb();
+  }
+  function markRight(index) {
+    current().correct = index;
+    changed();
+    paintCanvas();
+    canvas.querySelectorAll('.right-toggle')[index].focus();
+  }
+
+  // ---- Pictures ----
+
+  let onFiles = null;
+  const picker = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { const files = [...picker.files]; picker.value = ''; if (files.length) onFiles(files); } });
+  function pickFiles(use, many = false) {
+    onFiles = use;
+    picker.multiple = many;
+    picker.click();
+  }
+  /** Lets someone choose one picture, and calls onData with it once it has been made smaller. */
+  const pickPicture = (use, onData) => pickFiles(async ([file]) => {
+    try { onData(await readPicture(file, use)); } catch (error) { notice(error.message); }
+  });
+  const browse = () => { const question = current(); pickFiles(([file]) => setPicture(question, file)); };
+  async function setPicture(question, file) {
     try {
-      const data = await readPicture(file);
-      current().image = data;
+      question.image = await readPicture(file);
       changed();
       paintAll();
     } catch (error) { notice(error.message); }
   }
-  const picker = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { if (picker.files[0]) setPicture(picker.files[0]); picker.value = ''; } });
-  const browse = () => picker.click();
+  /** Puts pictures into answer tiles: the first at `start` if given, the others wherever there is room. */
+  async function fillTiles(question, files, start = -1) {
+    for (const file of files) {
+      let at = start >= 0 ? start : question.pictures.indexOf('');
+      start = -1;
+      if (at === -1 && question.answers.length < LIMITS.answers) { addSlot(question); at = question.answers.length - 1; }
+      if (at === -1) { notice(`A question can have ${LIMITS.answers} answers. Drop a picture on a tile to replace it.`); break; }
+      try { question.pictures[at] = await readPicture(file, 'answer'); } catch (error) { notice(error.message); }
+    }
+    changed();
+    paintCanvas();
+    updateThumb();
+  }
 
   // ---- Top bar ----
 
@@ -161,7 +207,7 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
       if (!errors.length) { onGenerate(quiz, generate); return; }
       const bad = quiz.questions.findIndex((question) => checkQuestion(question).errors.length);
       if (!quiz.title.trim()) title.focus();
-      else if (bad >= 0) { selected = bad; tab = 'question'; paintAll(); } else { tab = 'game'; paintInspector(); }
+      else if (bad >= 0) { selected = bad; tab = 'question'; paintAll(); rail.children[bad].scrollIntoView({ block: 'nearest' }); } else { tab = 'game'; paintInspector(); }
       notice(errors[0]);
     },
   }, 'Generate code');
@@ -170,28 +216,49 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
 
   const rail = h('ol', { class: 'rail', 'aria-label': 'Questions' });
   const railCount = h('h2', {});
-  function railCard(question, index) {
-    return h('li', { class: `rail-item ${index === selected ? 'is-selected' : ''}`, 'data-theme': quiz.theme.preset },
-      h('button', { class: 'card-open', 'aria-label': `Edit question ${index + 1}`, 'aria-current': index === selected ? 'true' : null, onclick: () => { record(); selected = index; if (tab !== 'question') tab = 'question'; paintAll(); } }),
-      h('div', { class: 'rail-side' }, h('span', { class: 'rail-number' }, String(index + 1)),
-        h('button', { class: 'grip', title: 'Drag to reorder, or use the arrow keys', 'aria-label': `Move question ${index + 1}` }, gripDots())),
-      thumbnail(question),
-      h('span', { class: 'rail-warning', title: 'This question is not finished' }));
+  // Cards are kept and only updated, so pictures in a long list do not flicker.
+  const cards = new WeakMap();
+  function cardOf(question) {
+    if (cards.has(question)) return cards.get(question);
+    const place = () => quiz.questions.indexOf(question);
+    const number = h('span', { class: 'rail-number' });
+    const open = h('button', { class: 'card-open', onclick: () => { record(); selected = place(); tab = 'question'; paintAll(); } });
+    const grip = h('button', { class: 'grip', title: 'Drag to reorder, or use the arrow keys' }, gripDots());
+    const el = h('li', { class: 'rail-item' }, open, h('div', { class: 'rail-side' }, number, grip), thumbnail(question),
+      h('span', { class: 'rail-warning', title: 'This is not finished' }));
+    const card = {
+      el,
+      update() {
+        const index = place();
+        number.textContent = index + 1;
+        open.setAttribute('aria-label', `Edit question ${index + 1}`);
+        open.setAttribute('aria-current', String(index === selected));
+        grip.setAttribute('aria-label', `Move question ${index + 1}`);
+        el.classList.toggle('is-selected', index === selected);
+        applyTheme(el, quiz.theme);
+      },
+    };
+    cards.set(question, card);
+    return card;
   }
   function paintRail() {
-    rail.replaceChildren(...quiz.questions.map(railCard));
-    railCount.textContent = plural(quiz.questions.length, 'question');
+    rail.replaceChildren(...quiz.questions.map((question) => { const card = cardOf(question); card.update(); return card.el; }));
+    const slides = quiz.questions.filter(isInfoSlide).length;
+    const questions = quiz.questions.length - slides;
+    railCount.textContent = [questions && plural(questions, 'question'), slides && plural(slides, 'slide')].filter(Boolean).join(', ');
     paintProblems();
   }
+  const updateThumb = () => cardOf(current()).el.querySelector('.thumb').replaceWith(thumbnail(current()));
   function paintProblems() {
-    quiz.questions.forEach((question, index) => rail.children[index]?.classList.toggle('has-problem', checkQuestion(question).errors.length > 0));
+    quiz.questions.forEach((question) => cardOf(question).el.classList.toggle('has-problem', checkQuestion(question).errors.length > 0));
     const { errors } = checkQuestion(current());
-    problem.textContent = errors.join(' ');
+    problem.classList.toggle('is-hint', !errors.length);
+    problem.textContent = errors.length ? errors.join(' ') : current().kind === 'custom' ? 'Click to select, click again to type. Drag to move, pull a corner to resize.' : '';
   }
   sortable(rail, { item: '.rail-item', grip: '.grip', wholeItem: true, onMove: moveQuestion });
 
   const blocks = BLOCKS.map((block) => {
-    const add = (at) => { if (addQuestion(block.make, at ?? undefined) && block.then === 'browse') browse(); };
+    const add = (at) => { if (addQuestion(block.make, at ?? undefined) && block.browse) browse(); };
     const tile = h('button', { class: 'block', title: 'Drag into the list, or click to add', onclick: () => add() }, glyph(block.icon), h('span', {}, block.label));
     dragSource(tile, {
       list: rail, item: '.rail-item', extraTarget: () => canvas,
@@ -219,8 +286,8 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
             if (found.questions.length > room) { problems.replaceChildren(h('li', {}, `There is room for ${room} more questions in this quiz.`)); return; }
             if (found.questions.length) {
               // An untouched first question is only a placeholder, so replace it.
-              const blank = quiz.questions.length === 1 && !current().text && current().answers.every((a) => !a);
-              if (blank) quiz.questions.pop();
+              const only = quiz.questions.length === 1 && current();
+              if (only && only.kind === 'choice' && !only.text && !only.image && only.answers.every((a) => !a)) quiz.questions.pop();
               quiz.questions.push(...found.questions);
               selected = quiz.questions.length - found.questions.length;
               changed();
@@ -238,8 +305,15 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
   // ---- Canvas: the question as it will look on the big screen ----
 
   const canvas = h('div', { class: 'canvas' });
+  const tools = h('div', { class: 'slide-tools', role: 'toolbar', 'aria-label': 'Add to the slide', hidden: true });
   const problem = h('p', { class: 'canvas-problem', role: 'status' });
-  fileDrop(canvas, setPicture);
+  const centre = h('section', { class: 'builder-centre', 'aria-label': 'Question' }, tools, canvas, problem);
+  centre.addEventListener('pointerdown', (event) => { if (event.target === centre) editor?.choose(''); });
+  fileDrop(canvas, (file, drop) => {
+    if (editor) editor.dropFiles(drop);
+    else if (current().kind === 'pictures') fillTiles(current(), drop.files);
+    else setPicture(current(), file);
+  });
 
   /** A text box that grows with its text. */
   function growing(props, onText) {
@@ -248,15 +322,23 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     field.fit = fit;
     return field;
   }
-  const updateThumb = () => rail.children[selected]?.querySelector('.thumb')?.replaceWith(thumbnail(current()));
+  const questionText = (question) => growing({ class: 'canvas-question', value: question.text, maxLength: LIMITS.question, 'aria-label': 'Question text', placeholder: 'Type your question' },
+    (value) => { question.text = value; updateThumb(); changed({ typing: true }); });
+  const answerText = (question, index, placeholder) => growing({ value: question.answers[index], maxLength: LIMITS.answer, 'aria-label': `Answer ${LETTERS[index]}`, placeholder },
+    (value) => { question.answers[index] = value; updateThumb(); changed({ typing: true }); });
+  const answerGrip = (index) => h('button', { class: 'grip', title: 'Drag to reorder, or use the arrow keys', 'aria-label': `Move answer ${LETTERS[index]}` }, gripDots());
+  const answerBin = (question, index) => question.answers.length > 2 && h('button', { class: 'tile-remove', title: 'Remove this answer', 'aria-label': `Remove answer ${LETTERS[index]}`, onclick: () => removeAnswer(index) }, glyph('close'));
 
-  let answerList;
-  function paintCanvas() {
-    const question = current();
-    applyTheme(canvas, quiz.theme);
-    const text = growing({ class: 'canvas-question', value: question.text, maxLength: LIMITS.question, 'aria-label': 'Question text', placeholder: 'Type your question' },
-      (value) => { question.text = value; updateThumb(); changed({ typing: true }); });
+  function meta(question) {
+    const counted = quiz.questions.filter((q) => !isInfoSlide(q));
+    return h('p', { class: 'canvas-meta' }, h('span', {}, `Question ${counted.indexOf(question) + 1} of ${counted.length}`), h('span', {}, `${question.timeLimit} seconds`), question.double && h('span', { class: 'double' }, 'Double points'));
+  }
+  const addAnswer = (question, words) => question.answers.length < LIMITS.answers && h('button', {
+    class: 'add-answer',
+    onclick() { addSlot(question); changed(); paintCanvas(); updateThumb(); canvas.querySelectorAll('.answer-tile textarea')[question.answers.length - 1].focus(); },
+  }, glyph('plus'), words);
 
+  function paintChoice(question) {
     const media = question.image
       ? h('figure', { class: 'canvas-picture' },
         h('img', { src: question.image, alt: 'Picture for this question', referrerPolicy: 'no-referrer' }),
@@ -264,43 +346,67 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
           h('button', { class: 'chip-button', onclick: browse }, 'Replace'),
           h('button', { class: 'chip-button', onclick: () => { question.image = ''; changed(); paintAll(); } }, 'Remove')))
       : h('button', { class: 'picture-drop', onclick: browse }, glyph('picture'), h('span', {}, 'Drop a picture here, or click to choose one'));
+    const list = h('ol', { class: 'canvas-answers' }, question.answers.map((_, index) =>
+      h('li', { class: `answer-tile tile-edit colour-${index} ${question.correct === index ? 'is-right' : ''}` },
+        answerGrip(index), shape(index), answerText(question, index, `Answer ${LETTERS[index]}`), answerBin(question, index),
+        rightToggle(index, question, () => markRight(index)))));
+    sortable(list, { item: '.answer-tile', grip: '.grip', grid: true, onMove: moveAnswer });
+    canvas.replaceChildren(...[meta(question), questionText(question), media, list, addAnswer(question, 'Add an answer')].filter(Boolean));
+  }
 
-    answerList = h('ol', { class: 'canvas-answers' }, question.answers.map((answer, index) => {
-      const field = growing({ value: answer, maxLength: LIMITS.answer, 'aria-label': `Answer ${LETTERS[index]}`, placeholder: `Answer ${LETTERS[index]}` },
-        (value) => { question.answers[index] = value; updateThumb(); changed({ typing: true }); });
-      const isRight = question.correct === index;
-      return h('li', { class: `tile-edit colour-${index} ${isRight ? 'is-right' : ''}` },
-        h('button', { class: 'grip', title: 'Drag to reorder, or use the arrow keys', 'aria-label': `Move answer ${LETTERS[index]}` }, gripDots()),
-        shape(index), field,
-        question.answers.length > 2 && h('button', {
-          class: 'tile-remove', title: 'Remove this answer', 'aria-label': `Remove answer ${LETTERS[index]}`,
-          onclick() {
-            question.answers.splice(index, 1);
-            if (question.correct === index) question.correct = -1;
-            else if (question.correct > index) question.correct -= 1;
-            changed();
-            paintCanvas();
-            updateThumb();
-          },
-        }, glyph('close')),
-        h('button', {
-          class: 'right-toggle', 'aria-pressed': String(isRight), title: isRight ? 'This is the right answer' : 'Mark as the right answer', 'aria-label': `Answer ${LETTERS[index]} (${shapeName(index)}) is right`,
-          onclick() { question.correct = index; changed(); paintCanvas(); canvas.querySelectorAll('.right-toggle')[index].focus(); },
-        }, glyph('check')));
+  /** Photos as answers. Drop one on a tile, or several at once to fill the empty ones. */
+  function paintPictureAnswers(question) {
+    const list = h('ol', { class: 'canvas-photos', style: { '--count': question.answers.length } }, question.answers.map((_, index) => {
+      const picture = question.pictures[index];
+      const choose = () => pickFiles((files) => fillTiles(question, files, index), true);
+      const tile = h('li', { class: `answer-tile photo-tile colour-${index} ${question.correct === index ? 'is-right' : ''}` },
+        h('div', { class: 'photo-area' }, picture
+          ? [h('img', { src: picture, alt: `Picture for answer ${LETTERS[index]}`, referrerPolicy: 'no-referrer', class: question.fit === 'contain' ? 'is-whole' : '' }),
+            h('div', { class: 'picture-tools' },
+              h('button', { class: 'chip-button', 'aria-label': `Replace picture ${LETTERS[index]}`, onclick: choose }, 'Replace'),
+              h('button', { class: 'chip-button', 'aria-label': `Remove picture ${LETTERS[index]}`, onclick: () => { question.pictures[index] = ''; changed(); paintCanvas(); updateThumb(); } }, 'Remove'))]
+          : h('button', { class: 'photo-drop', 'aria-label': `Add photo ${LETTERS[index]}`, onclick: choose }, glyph('picture'), h('span', {}, 'Drop a photo, or click'))),
+        h('div', { class: 'tile-label' }, answerGrip(index), shape(index), answerText(question, index, 'Caption'), answerBin(question, index),
+          rightToggle(index, question, () => markRight(index))));
+      fileDrop(tile, (file, { files }) => fillTiles(question, files, index));
+      return tile;
     }));
-    sortable(answerList, { item: '.tile-edit', grip: '.grip', grid: true, onMove: moveAnswer });
+    sortable(list, { item: '.answer-tile', grip: '.grip', grid: true, wholeItem: true, onMove: moveAnswer });
+    canvas.replaceChildren(...[meta(question), questionText(question), list, addAnswer(question, 'Add a photo')].filter(Boolean));
+  }
 
-    canvas.replaceChildren(...[
-      h('p', { class: 'canvas-meta' }, h('span', {}, `Question ${selected + 1} of ${quiz.questions.length}`), h('span', {}, `${question.timeLimit} seconds`), question.double && h('span', { class: 'double' }, 'Double points')),
-      text, media, answerList,
-      question.answers.length < 4 && h('button', { class: 'add-answer', onclick: () => { question.answers.push(''); changed(); paintCanvas(); updateThumb(); canvas.querySelectorAll('.tile-edit textarea')[question.answers.length - 1].focus(); } }, glyph('plus'), 'Add an answer')].filter(Boolean));
-    canvas.querySelectorAll('textarea').forEach((field) => field.fit());
+  function paintCanvas() {
+    const question = current();
+    const chosen = editor?.chosen; // Stays selected after an undo.
+    editor = null;
+    applyTheme(canvas, quiz.theme);
+    canvas.className = `canvas is-${question.kind}`;
+    tools.hidden = question.kind !== 'custom';
+    setUnit();
+    if (question.kind === 'custom') {
+      editor = openSlideEditor({
+        canvas, tools, question, chosen, theme: quiz.theme, changed, pickPicture, readPicture, say, updateThumb,
+        paintPanel: () => { tab = 'question'; paintInspector(); },
+        slideButtons: () => questionButtons(question),
+      });
+      editor.paint();
+    } else {
+      (question.kind === 'pictures' ? paintPictureAnswers : paintChoice)(question);
+      canvas.querySelectorAll('textarea').forEach((field) => field.fit());
+    }
     paintProblems();
   }
   // The canvas is a scale model of the big screen, so its sizes follow its width.
-  const resizer = new ResizeObserver(([entry]) => {
-    canvas.style.setProperty('--u', `${entry.contentRect.width / 100}px`);
+  let width = 0;
+  function setUnit() {
+    width = canvas.getBoundingClientRect().width;
+    canvas.style.setProperty('--u', `${width / 100}px`);
+  }
+  const resizer = new ResizeObserver(() => {
+    if (Math.abs(canvas.getBoundingClientRect().width - width) < 0.5) return;
+    setUnit();
     canvas.querySelectorAll('textarea').forEach((field) => field.fit?.());
+    editor?.resized();
   });
   resizer.observe(canvas);
 
@@ -309,35 +415,52 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
   const inspector = h('div', { class: 'inspector-body', role: 'tabpanel' });
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
 
-  /** A row of options where one is chosen. */
-  function segmented(label, name, options, value, onPick) {
-    return h('fieldset', { class: 'field' }, h('legend', {}, label),
-      h('div', { class: 'segments' }, options.map(([key, words]) => h('label', {},
-        h('input', { type: 'radio', name, value: String(key), checked: key === value, onchange: () => onPick(key) }), h('span', {}, words)))));
+  const questionButtons = (question) => h('div', { class: 'field split' },
+    h('button', { class: 'button quiet', onclick: () => addQuestion(() => structuredClone(question)) }, glyph('copy'), question.kind === 'custom' ? 'Copy slide' : 'Duplicate'),
+    h('button', { class: 'button quiet', onclick: () => removeQuestion(selected) }, glyph('trash'), question.kind === 'custom' ? 'Delete slide' : 'Delete'));
+
+  /** Switches between words and pictures as answers. Nothing is thrown away, so switching back works. */
+  function setKind(kind) {
+    const question = current();
+    question.kind = kind;
+    question.fit ??= 'cover';
+    question.pictures ??= question.answers.map(() => '');
+    changed();
+    paintAll();
   }
-  function toggle(label, hint, value, onChange) {
-    const box = h('input', { type: 'checkbox', role: 'switch', checked: value, onchange: () => onChange(box.checked) });
-    return h('label', { class: 'toggle' }, h('span', {}, label, hint && h('small', {}, hint)), box);
+
+  function customiseQuestion() {
+    quiz.questions[selected] = customise(current());
+    changed();
+    paintAll();
+    notice('Now a custom slide. Everything on it can be moved, changed or removed.', { label: 'Undo', run: undo });
   }
 
   const panels = {
     question() {
+      if (editor) return editor.panel();
       const question = current();
-      const address = h('input', { type: 'url', value: question.image.startsWith('data:') ? '' : question.image, maxLength: LIMITS.imageUrl, placeholder: 'https://', onchange: () => { question.image = address.value.trim(); changed(); paintCanvas(); updateThumb(); } });
+      const withPictures = question.kind === 'pictures';
+      const address = h('input', { type: 'url', id: 'picture-address', value: question.image.startsWith('data:') ? '' : question.image, maxLength: LIMITS.imageUrl, placeholder: 'https://', onchange: () => { question.image = address.value.trim(); changed(); paintCanvas(); updateThumb(); } });
       return [
         segmented('Time to answer', 'time', TIME_LIMITS.map((s) => [s, `${s}s`]), question.timeLimit, (s) => { question.timeLimit = s; changed(); paintCanvas(); }),
         segmented('Points', 'points', [[false, 'Standard'], [true, 'Double']], question.double, (d) => { question.double = d; changed(); paintCanvas(); }),
-        h('div', { class: 'field' }, h('label', { htmlFor: 'picture-address' }, 'Picture'),
+        segmented('Answers', 'kind', [['choice', 'Words'], ['pictures', 'Pictures']], question.kind, setKind),
+        withPictures && segmented('Photos', 'fit', [['cover', 'Fill the tile'], ['contain', 'Whole photo']], question.fit, (fit) => { question.fit = fit; changed(); paintCanvas(); }),
+        !withPictures && h('div', { class: 'field' }, h('label', { htmlFor: 'picture-address' }, 'Picture'),
           h('button', { class: 'button quiet wide', onclick: browse }, glyph('picture'), question.image ? 'Replace picture' : 'Choose a picture'),
-          h('label', { class: 'sub', htmlFor: 'picture-address' }, 'Or use a web address'), Object.assign(address, { id: 'picture-address' })),
-        h('div', { class: 'field split' },
-          h('button', { class: 'button quiet', onclick: () => addQuestion(() => structuredClone(question)) }, glyph('copy'), 'Duplicate'),
-          h('button', { class: 'button quiet', onclick: () => removeQuestion(selected) }, glyph('trash'), 'Delete')),
-      ];
+          h('label', { class: 'sub', htmlFor: 'picture-address' }, 'Or use a web address'), address),
+        h('div', { class: 'field' }, h('button', { class: 'button quiet wide', onclick: customiseQuestion }, glyph('canvas'), 'Customise freely'),
+          h('p', { class: 'sub' }, 'Turns this into a slide where you can move, change or remove everything.')),
+        questionButtons(question),
+      ].filter(Boolean);
     },
     design() {
       const { theme } = quiz;
-      const accent = h('input', { type: 'color', id: 'accent', value: theme.accent || THEME_ACCENTS[theme.preset], oninput: () => { theme.accent = accent.value; changed({ typing: true }); applyTheme(canvas, theme); reset.hidden = false; } });
+      const accent = h('input', {
+        type: 'color', id: 'accent', value: theme.accent || THEME_ACCENTS[theme.preset],
+        oninput: () => { theme.accent = accent.value; changed({ typing: true }); applyTheme(canvas, theme); quiz.questions.forEach((question) => applyTheme(cardOf(question).el, theme)); reset.hidden = false; },
+      });
       const reset = h('button', { class: 'link', hidden: !theme.accent, onclick: () => { theme.accent = ''; changed(); paintAll(); } }, 'Use the theme colour');
       return [
         h('fieldset', { class: 'field' }, h('legend', {}, 'Theme'),
@@ -369,13 +492,13 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
         segmented('Reading time before answers', 'reading', READING_TIMES.map((s) => [s, `${s}s`]), settings.readingSeconds, set('readingSeconds')),
         h('div', { class: 'field toggles' },
           toggle('Leaderboard after each question', null, settings.leaderboard, set('leaderboard')),
-          toggle('Shuffle questions', 'A new order each game', settings.shuffleQuestions, set('shuffleQuestions')),
+          toggle('Shuffle questions', 'A new order each game. Slides without answers stay where they are.', settings.shuffleQuestions, set('shuffleQuestions')),
           toggle('Shuffle answers', 'Avoid with answers like "All of these"', settings.shuffleAnswers, set('shuffleAnswers'))),
       ];
     },
   };
   function paintInspector() {
-    tabs.replaceChildren(...[['question', 'Question'], ['design', 'Design'], ['game', 'Game']].map(([id, label]) =>
+    tabs.replaceChildren(...[['question', current().kind === 'custom' ? 'Slide' : 'Question'], ['design', 'Design'], ['game', 'Game']].map(([id, label]) =>
       h('button', { role: 'tab', 'aria-selected': String(tab === id), onclick: () => { tab = id; paintInspector(); tabs.querySelector('[aria-selected=true]').focus(); } }, label)));
     inspector.replaceChildren(...panels[tab]());
   }
@@ -392,27 +515,29 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     h('aside', { class: 'builder-left' },
       h('section', { class: 'blocks' }, h('h2', {}, 'Add a question'), h('div', { class: 'block-grid' }, blocks, pasteTile)),
       h('section', { class: 'rail-section' }, railCount, rail)),
-    h('section', { class: 'builder-centre', 'aria-label': 'Question' }, canvas, problem),
+    centre,
     h('aside', { class: 'builder-right' }, tabs, inspector),
     picker, announcer);
   paintAll();
   paintHistory();
 
   function keys(event) {
-    if (document.querySelector('dialog[open]') || !(event.ctrlKey || event.metaKey)) return;
+    if (document.querySelector('dialog[open]')) return;
     const key = event.key.toLowerCase();
-    if (key === 'z' && !event.shiftKey) { event.preventDefault(); undo(); }
-    if (key === 'y' || (key === 'z' && event.shiftKey)) { event.preventDefault(); redo(); }
+    const command = event.ctrlKey || event.metaKey;
+    if (command && key === 'z' && !event.shiftKey) undo();
+    else if (command && (key === 'y' || key === 'z')) redo();
+    else if (!editor?.key(event)) return;
+    event.preventDefault();
   }
-  document.addEventListener('keydown', keys);
-  addEventListener('pagehide', flush);
+  const listeners = [[document, 'keydown', keys], [document, 'copy', (event) => editor?.copy(event)], [document, 'paste', (event) => editor?.paste(event)], [window, 'pagehide', flush]];
+  for (const [target, name, fn] of listeners) target.addEventListener(name, fn);
 
   function close() {
     record();
     flush();
     resizer.disconnect();
-    document.removeEventListener('keydown', keys);
-    removeEventListener('pagehide', flush);
+    for (const [target, name, fn] of listeners) target.removeEventListener(name, fn);
   }
   return { close, refresh: paintInspector };
 }

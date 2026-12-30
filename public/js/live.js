@@ -1,9 +1,11 @@
 // The host's live game screens. Each phase gets a scene that is built once, then updated.
 import { confetti } from './confetti.js';
 import { download, resultsCsv } from './results.js';
+import { sendQuiz } from './send-quiz.js';
+import { drawSlide, fitAnswers, slideBackdrop } from './slide.js';
 import { sound } from './sound.js';
 import { stage as studio } from './stage3d.js';
-import { applyTheme, confirmBox, glyph, h, logo, markSlot, notice, number, openBox, ordinal, plural, shape, sizeClass } from './ui.js';
+import { answerFace, applyTheme, confirmBox, glyph, h, logo, markSlot, notice, number, openBox, ordinal, plural, shape, sizeClass, tileStyle } from './ui.js';
 
 const PODIUM_AT = { 3: 800, 2: 2800, 1: 5600 };
 const FULL_RANKING_AT = 12_000;
@@ -56,6 +58,16 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     return reply;
   }
   const control = (type) => send('host:control', { type });
+  async function playAgain(quiz, button) {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    const reply = await sendQuiz(ask, 'host:again', quiz, { code: state.code, phaseId: state.phaseId }, (done, total) => { button.textContent = `Sending photo ${Math.min(done + 1, total)} of ${total}`; });
+    busy = false;
+    button.disabled = false;
+    button.textContent = 'Play again';
+    if (!reply.ok) notice(reply.error);
+  }
 
   async function endGame() {
     const finished = state.phase === 'podium';
@@ -129,14 +141,54 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     sound.question();
     const fill = h('div', { class: 'fill' });
     fill.animate([{ transform: `scaleX(${state.elapsedMs / (state.elapsedMs + state.remainingMs)})` }, { transform: 'scaleX(1)' }], { duration: state.remainingMs, fill: 'forwards' });
-    studio.mood('show');
-    stage.replaceChildren(h('div', { class: 'board-card glass' }, questionMeta(), questionTitle(), h('div', { class: 'time-bar' }, fill)));
+    // Answer pictures load while people read, so they are there when the clock starts.
+    for (const src of state.question.preload ?? []) new Image().src = src;
+    const bar = h('div', { class: 'time-bar' }, fill);
+    if (state.question.kind === 'custom') {
+      studio.mood('calm');
+      showSlide({ hide: ['answer', 'timer', 'counter'] }, bar);
+    } else {
+      studio.mood('show');
+      stage.replaceChildren(h('div', { class: 'board-card glass' }, questionMeta(), questionTitle(), bar));
+    }
     setMain(null);
   }
 
-  const answerTiles = (right = null) => h('ol', { class: 'answers' }, state.question.answers.map((answer, index) =>
-    h('li', { class: `slab colour-${index} ${sizeClass(answer, 26, 52)} ${right === null ? '' : right === index ? 'is-right' : 'is-wrong'}`, style: { '--i': index } },
-      shape(index), h('span', {}, answer), right === index && glyph('check', 'tick'))));
+  /** Fills the stage with a custom slide, exactly as it was built. */
+  function showSlide(options, ...extras) {
+    stage.classList.add('is-free');
+    stage.replaceChildren(slideBackdrop(state.question), drawSlide(state.question, options), ...extras);
+    fitAnswers(stage);
+  }
+
+  /** A slide without answers. It stays until the host presses Next. */
+  function slide() {
+    sound.question();
+    studio.mood('calm');
+    showSlide({ hide: ['timer', 'counter'] });
+    setMain('Next', () => control('next'));
+  }
+
+  /** Pictures get a row of tall tiles. When only some answers have one, it sits beside the words. */
+  const allPictures = () => Boolean(state.question.pictures?.every(Boolean));
+  function answerTiles(right = null) {
+    const { answers, pictures = [], colours = [], fit } = state.question;
+    const tall = allPictures();
+    return h('ol', { class: `answers ${tall ? 'is-pictures' : ''}`, style: { '--count': answers.length } }, answers.map((words, index) => h('li', {
+      class: `slab colour-${index} ${tall ? 'has-picture' : ''} ${sizeClass(words, 26, 52)} ${right === null ? '' : right === index ? 'is-right' : 'is-wrong'}`,
+      style: { '--i': index, ...tileStyle(colours[index]) },
+    }, answerFace(index, { words, picture: pictures[index], fit, small: !tall, mark: right === index && glyph('check', 'tick') }))));
+  }
+
+  function showQuestion(clock, dial) {
+    const { image } = state.question;
+    const picture = image && h('img', { class: 'picture', src: image, alt: '', referrerPolicy: 'no-referrer', onerror: () => { picture.remove(); stage.classList.remove('has-picture'); } });
+    stage.classList.toggle('has-picture', Boolean(image));
+    stage.classList.toggle('has-photos', allPictures());
+    stage.replaceChildren(questionMeta(),
+      h('div', { class: 'middle' }, clock, h('div', { class: 'centre glass' }, questionTitle(), picture || null), dial),
+      answerTiles());
+  }
 
   function answering() {
     sound.answersOpen();
@@ -148,13 +200,8 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     const answeredLabel = h('span', {});
     const dial = h('div', { class: 'dial answered' }, answered, answeredLabel);
     studio.mood('calm');
-    const image = state.question.image
-      ? h('img', { class: 'picture', src: state.question.image, alt: '', referrerPolicy: 'no-referrer', onerror: () => { image.remove(); stage.classList.remove('has-picture'); } })
-      : null;
-    stage.classList.toggle('has-picture', Boolean(image));
-    stage.replaceChildren(questionMeta(),
-      h('div', { class: 'middle' }, clock, h('div', { class: 'centre glass' }, questionTitle(), image), dial),
-      answerTiles());
+    if (state.question.kind === 'custom') showSlide({ timer: clock, counter: dial });
+    else showQuestion(clock, dial);
     setMain('Skip', () => control('skip'));
     let last = null;
     every(100, () => {
@@ -180,14 +227,15 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     sound.result();
     const most = Math.max(1, ...state.votes);
     const rightVotes = state.votes[state.rightIndex];
-    studio.mood(`answer-${state.rightIndex}`);
+    const { colours = [] } = state.question;
+    studio.mood(`answer-${state.rightIndex}`, null, colours[state.rightIndex]);
     const chart = h('ol', { class: 'votes', 'aria-label': 'Votes for each answer' }, state.votes.map((votes, index) =>
-      h('li', { class: `colour-${index} ${index === state.rightIndex ? 'is-right' : 'is-wrong'}` },
+      h('li', { class: `colour-${index} ${index === state.rightIndex ? 'is-right' : 'is-wrong'}`, style: index === state.rightIndex ? tileStyle(colours[index]) : {} },
         h('strong', {}, String(votes)),
         h('div', { class: 'bar', style: { '--height': votes / most, '--i': index } }),
         h('span', { class: 'foot' }, shape(index), index === state.rightIndex && glyph('check', 'tick')))));
     chart.append(h('li', { class: 'plinth', 'aria-hidden': 'true' }));
-    stage.replaceChildren(questionMeta(h('span', { class: 'tally' }, `${rightVotes} of ${state.players.length} got it right`)), questionTitle(),
+    stage.replaceChildren(questionMeta(h('span', { class: 'tally' }, `${rightVotes} of ${state.players.length} got it right`)), ...(state.question.text ? [questionTitle()] : []),
       h('div', { class: 'chart' }, chart), answerTiles(state.rightIndex));
     setMain('Next', () => control('next'));
   }
@@ -261,7 +309,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
       swap,
       h('button', { class: 'button quiet', onclick: () => download(`quiz-results-${localDate()}.csv`, `\ufeff${resultsCsv(state.ranking)}`, 'text/csv;charset=utf-8') }, 'Download results'),
       again.options.length > 0 && h('div', { class: 'again' }, again,
-        h('button', { class: 'button', onclick: () => send('host:again', { quiz: quizzes().find((quiz) => quiz.id === again.value) }) }, 'Play again')));
+        h('button', { class: 'button', onclick: ({ currentTarget }) => playAgain(quizzes().find((quiz) => quiz.id === again.value), currentTarget) }, 'Play again')));
     function showRanking(visible) {
       rankingView.hidden = !visible;
       podiumView.hidden = visible;
@@ -292,7 +340,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
 
   // ---- Putting it together ----
 
-  const scenes = { lobby, intro, answering, reveal, leaderboard, podium };
+  const scenes = { lobby, slide, intro, answering, reveal, leaderboard, podium };
 
   function leaveScene() {
     timers.forEach(clearInterval);
@@ -317,7 +365,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     if (scene?.phaseId !== state.phaseId) {
       leaveScene();
       document.querySelector('.notice')?.remove();
-      stage.classList.remove('has-picture');
+      stage.className = 'stage';
       scene = { phaseId: state.phaseId, phase: state.phase };
       scene.refresh = scenes[state.phase]();
       if (!mainButton.disabled && !document.querySelector('dialog[open]')) mainButton.focus({ focusVisible: false });

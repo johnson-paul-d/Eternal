@@ -1,12 +1,14 @@
 // The admin area: sign in, the quiz list, the builder, and the way into a live game.
-import { openBuilder, thumbnail } from './builder.js';
+import { openBuilder } from './builder.js';
 import { fileDrop } from './drag.js';
 import { openLiveGame } from './live.js';
-import { checkQuiz } from './quiz-format.js';
-import { addQuiz, copyQuiz, deleteQuiz, exportText, importText, listQuizzes } from './quizzes.js';
+import { checkQuiz, isInfoSlide } from './quiz-format.js';
+import { addQuiz, copyQuiz, deleteQuiz, exportText, importText, listQuizzes, loadQuizzes } from './quizzes.js';
 import { download } from './results.js';
+import { sendQuiz } from './send-quiz.js';
 import { openSharePanel } from './share.js';
 import { stage } from './stage3d.js';
+import { thumbnail } from './thumbnail.js';
 import { applyTheme, confirmBox, connectToServer, glyph, h, logo, markSlot, notice, number, plural, storage } from './ui.js';
 
 const SESSION = 'quiz.host';
@@ -20,6 +22,7 @@ let share = null; // the open code panel, if any
 let builder = null;
 let openGames = [];
 let view = null; // 'login', 'quizzes', 'games' or 'builder'
+const ready = loadQuizzes();
 
 function remember(changes) {
   session = { ...session, ...changes };
@@ -27,6 +30,7 @@ function remember(changes) {
 }
 
 socket.on('connect', async () => {
+  await ready;
   if (!session.token) { showLogin(); return; }
   const reply = await ask('host:resume', { token: session.token });
   if (reply.offline) { socket.disconnect().connect(); return; }
@@ -128,13 +132,15 @@ function quizCard(quiz) {
   const { errors } = checkQuiz(quiz);
   const name = quiz.title || 'Untitled quiz';
   const start = h('button', { class: 'button', disabled: errors.length > 0, onclick: () => generateCode(quiz, start) }, 'Generate code');
-  const seconds = quiz.questions.reduce((sum, q) => sum + quiz.settings.readingSeconds + q.timeLimit * 0.6 + 14, 45);
+  const slides = quiz.questions.filter(isInfoSlide).length;
+  const questions = quiz.questions.length - slides;
+  const seconds = quiz.questions.reduce((sum, q) => sum + (isInfoSlide(q) ? 20 : quiz.settings.readingSeconds + q.timeLimit * 0.6 + 14), 45);
   return h('li', { class: 'quiz-card' },
     h('button', { class: 'quiz-cover', 'data-theme': quiz.theme.preset, 'aria-label': `Edit ${name}`, onclick: () => edit(quiz.id) }, thumbnail(quiz.questions[0])),
     h('div', { class: 'quiz-info' },
       h('h2', {}, name),
       errors.length ? h('p', { class: 'hint' }, `Not ready. ${errors[0]}`)
-        : h('p', {}, `${plural(quiz.questions.length, 'question')}, about ${plural(Math.max(1, Math.round(seconds / 60)), 'minute')}`)),
+        : h('p', {}, `${plural(questions, 'question')}${slides ? ` and ${plural(slides, 'slide')}` : ''}, about ${plural(Math.max(1, Math.round(seconds / 60)), 'minute')}`)),
     h('div', { class: 'quiz-actions' }, start,
       h('button', { class: 'button quiet', onclick: () => edit(quiz.id) }, 'Edit'),
       h('span', { class: 'spacer' }),
@@ -188,9 +194,11 @@ function edit(quizId) {
 // ---- Generating a code ---------------------------------------------------------------------------
 
 async function generateCode(quiz, button) {
+  const words = button.textContent;
   button.disabled = true;
-  const reply = await ask('host:create', { quiz: checkQuiz(quiz).quiz }, 20_000);
+  const reply = await sendQuiz(ask, 'host:create', quiz, {}, (done, total) => { button.textContent = `Sending photo ${Math.min(done + 1, total)} of ${total}`; });
   button.disabled = false;
+  button.textContent = words;
   if (!reply.ok) { notice(reply.error); return; }
   openGames.push({ code: reply.state.code, title: reply.state.title, playerCount: 0, phase: 'lobby' });
   share = openSharePanel({

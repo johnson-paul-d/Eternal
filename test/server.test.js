@@ -111,15 +111,18 @@ test('a second tab takes over from the first, and a removed player is told', asy
   assert.equal(server.games.get(code).players.size, 0);
 });
 
+/** Takes out what is random in every game: the code and the picture links. */
+const tidy = (text, code) => text.replaceAll(code, 'CODE').replace(/\/picture\/[0-9a-f]{32}/g, '/picture/KEY');
+
 /**
  * Plays the same game on a real server and returns every byte each player received before the
  * question closed. Only the position of the right answer differs between runs.
  */
-async function recordPlayerTraffic(correct) {
+async function recordPlayerTraffic(correct, change = {}) {
   const clock = new FakeClock();
   const run = await startServer({ clock });
   try {
-    const { socket: host, code } = await run.host(makeQuiz([{ correct, double: true, image: 'https://example.com/a.png' }]));
+    const { socket: host, code } = await run.host(makeQuiz([{ correct, double: true, image: 'https://example.com/a.png', ...change }]));
     const game = run.games.get(code);
     const players = await Promise.all([run.client(), run.client(), run.client()]);
     for (const [i, player] of players.entries()) await player.ask('player:join', { code, name: `P${i}`, secret: secretFor(i + 1) });
@@ -139,21 +142,37 @@ async function recordPlayerTraffic(correct) {
     await late.ask('host:open', { code });
     assert.equal(game.phase, 'answering');
     const all = [...players, back, late];
-    const beforeClose = all.map((p) => JSON.stringify(p.log).replaceAll(code, 'CODE'));
+    const beforeClose = all.map((p) => tidy(JSON.stringify(p.log), code));
     clock.tick(8500);
     await until(() => late.log.at(-1).args[0].phase === 'reveal');
-    return { beforeClose, afterClose: JSON.stringify(late.log.at(-1)).replaceAll(code, 'CODE') };
+    return { beforeClose, afterClose: tidy(JSON.stringify(late.log.at(-1)), code) };
   } finally {
     await run.stop();
   }
 }
 
 test('no message to a player contains the right answer before the question closes', async () => {
-  const runs = [];
-  for (const correct of [0, 1, 2, 3]) runs.push(await recordPlayerTraffic(correct));
+  const runs = await Promise.all([0, 1, 2, 3].map((correct) => recordPlayerTraffic(correct)));
   // If anything sent early depended on the right answer, these recordings would differ.
   for (const run of runs.slice(1)) assert.deepEqual(run.beforeClose, runs[0].beforeClose);
   for (const text of runs[0].beforeClose) assert.doesNotMatch(text, /correct|right|votes|points/i);
   // Proof that the comparison works: once closed, the messages do differ.
   assert.equal(new Set(runs.map((run) => run.afterClose)).size, 4);
+});
+
+test('picture answers and custom slides do not give away the right answer either', async () => {
+  const pixel = (n) => `data:image/png;base64,iVBORw0KGgo${'A'.repeat(20 + n)}`;
+  const kinds = {
+    pictures: { kind: 'pictures', answers: ['Red', '', '', 'Blue'], pictures: [0, 1, 2, 3].map(pixel) },
+    custom: {
+      kind: 'custom', answers: ['One', 'Two', '', 'Four'], pictures: ['', '', pixel(9), ''], colours: ['#112233', '', '', '#abcdef'],
+      elements: [{ type: 'text', text: 'Pick one', size: 5 }, { type: 'timer' }, ...[0, 1, 2, 3].map((answer) => ({ type: 'answer', answer, x: answer * 20 }))],
+    },
+  };
+  for (const [kind, change] of Object.entries(kinds)) {
+    const runs = await Promise.all([0, 1, 2, 3].map((correct) => recordPlayerTraffic(correct, change)));
+    for (const run of runs.slice(1)) assert.deepEqual(run.beforeClose, runs[0].beforeClose, kind);
+    for (const text of runs[0].beforeClose) assert.doesNotMatch(text, /correct|right|votes|points|elements|base64/i, kind);
+    assert.equal(new Set(runs.map((run) => run.afterClose)).size, 4, kind);
+  }
 });

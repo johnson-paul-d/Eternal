@@ -1,4 +1,4 @@
-import { defaultSettings, defaultTheme } from '../public/js/quiz-format.js';
+import { defaultSettings, defaultTheme, isInfoSlide, slideHeading } from '../public/js/quiz-format.js';
 import { cleanNickname, nicknameKey } from './nickname.js';
 import { pointsFor, rankPlayers } from './scoring.js';
 
@@ -9,6 +9,7 @@ export const MAX_PLAYERS = 100;
  * One live game. This class owns all timing, scoring and state, and knows nothing about sockets.
  *
  * Phases: lobby -> intro -> answering -> reveal -> leaderboard -> (next intro ...) -> podium
+ * A slide without answers has a single phase of its own, called slide.
  *
  * `clock` supplies now(), setTimeout() and clearTimeout(), so tests can control time.
  * `onChange(audience)` is called with 'host' or 'all' whenever that audience needs a fresh view.
@@ -120,7 +121,7 @@ export class Game {
     if (seen !== this.phaseId) return { error: 'The game has already moved on.' };
     if (type === 'start' && this.phase === 'lobby') {
       if (this.players.size === 0) return { error: 'Wait for at least one player to join.' };
-      this.#startQuestion(0);
+      this.#advance();
       return {};
     }
     if (type === 'skip' && this.phase === 'answering') {
@@ -128,16 +129,17 @@ export class Game {
       return {};
     }
     if (type === 'next' && this.phase === 'reveal') {
-      if (!this.isLastQuestion && !this.settings.leaderboard) {
-        this.#startQuestion(this.index + 1);
+      // After the last question there is no leaderboard, so it cannot give away the winner.
+      if (this.isLastQuestion || !this.settings.leaderboard) {
+        this.#advance();
         return {};
       }
-      this.#enter(this.isLastQuestion ? 'podium' : 'leaderboard');
+      this.#enter('leaderboard');
       this.onChange('all');
       return {};
     }
-    if (type === 'next' && this.phase === 'leaderboard') {
-      this.#startQuestion(this.index + 1);
+    if (type === 'next' && (this.phase === 'leaderboard' || this.phase === 'slide')) {
+      this.#advance();
       return {};
     }
     return { error: 'You cannot do that right now.' };
@@ -164,16 +166,28 @@ export class Game {
 
   get settings() { return { ...defaultSettings(), ...this.quiz.settings }; }
   get question() { return this.quiz.questions[this.index]; }
-  get isLastQuestion() { return this.index === this.quiz.questions.length - 1; }
+  /** True once no question is left to answer. Slides without answers may still follow. */
+  get isLastQuestion() { return this.#countQuestions(this.index + 1) === this.#countQuestions(); }
+  #countQuestions(end = this.quiz.questions.length) {
+    return this.quiz.questions.slice(0, end).filter((question) => !isInfoSlide(question)).length;
+  }
   get questionId() { return `${this.round}-${this.index}`; }
   get phaseId() { return `${this.questionId}-${this.phase}`; }
 
-  #startQuestion(index) {
-    this.index = index;
-    this.#enter('intro', this.settings.readingSeconds * 1000, () => {
-      this.#enter('answering', this.question.timeLimit * 1000, () => this.#closeQuestion());
-      this.onChange('all');
-    });
+  /** Moves on to the next question or slide, or to the podium after the last one. */
+  #advance() {
+    if (this.index >= this.quiz.questions.length - 1) {
+      this.#enter('podium');
+    } else {
+      this.index += 1;
+      if (isInfoSlide(this.question)) this.#enter('slide');
+      else {
+        this.#enter('intro', this.settings.readingSeconds * 1000, () => {
+          this.#enter('answering', this.question.timeLimit * 1000, () => this.#closeQuestion());
+          this.onChange('all');
+        });
+      }
+    }
     this.onChange('all');
   }
 
@@ -237,17 +251,29 @@ export class Game {
       phase: this.phase,
       phaseId: this.phaseId,
       questionId: this.questionId,
-      questionNumber: this.index + 1,
-      questionCount: this.quiz.questions.length,
+      questionNumber: this.#countQuestions(this.index + 1),
+      questionCount: this.#countQuestions(),
       remainingMs: this.#remainingMs(),
       elapsedMs: Math.round(this.clock.now() - this.phaseStarted),
     };
-    if (this.index >= 0 && this.phase !== 'podium') {
-      const { text, timeLimit, double } = this.question;
-      view.question = { text, timeLimit, double };
-      // Answers stay back until the reading time is over. The right answer is never added here.
-      if (this.phase !== 'intro') view.question.answers = [...this.question.answers];
+    if (this.index >= 0 && this.phase !== 'podium') view.question = this.#questionView();
+    return view;
+  }
+
+  /** What everyone may see of the current question. The right answer is never added here. */
+  #questionView() {
+    const { text, timeLimit, double, answers, pictures = [], colours = [], fit } = this.question;
+    if (this.phase === 'slide') return { text };
+    const view = { text, timeLimit, double };
+    if (this.phase === 'intro') {
+      // Answers stay back until the reading time is over. Their pictures are only fetched early, so
+      // a slow phone is not at a disadvantage when the clock starts.
+      if (pictures.some(Boolean)) view.preload = pictures.filter(Boolean);
+      return view;
     }
+    view.answers = [...answers];
+    if (pictures.some(Boolean)) Object.assign(view, { pictures: [...pictures], fit });
+    if (colours.some(Boolean)) view.colours = [...colours];
     return view;
   }
 
@@ -259,12 +285,13 @@ export class Game {
       // `score` has not changed yet, so nothing here hints at right or wrong.
     }
     if (this.phase === 'reveal' || this.phase === 'leaderboard') {
-      const { correct, answers } = this.question;
+      const { correct, answers, pictures } = this.question;
       view.result = {
         outcome: given ? (given.choice === correct ? 'right' : 'wrong') : player.firstIndex > this.index ? 'joined-late' : 'no-answer',
         points: given ? given.points : 0,
         responseMs: given ? given.responseMs : null,
         rightAnswer: answers[correct],
+        rightPicture: pictures?.[correct] ?? '',
         rightIndex: correct,
       };
     }
@@ -286,7 +313,13 @@ export class Game {
       players: players.map(({ id, name, connected }) => ({ id, name, connected })),
       connectedCount: players.filter((player) => player.connected).length,
     };
-    if (view.question) view.question.image = this.question.image;
+    if (view.question) {
+      const { kind = 'choice', image, elements, background } = this.question;
+      if (kind === 'custom') {
+        // Phones may have their own wording. The big screen keeps to what is on the slide.
+        Object.assign(view.question, { kind, elements, background, text: slideHeading(elements) || view.question.text });
+      } else Object.assign(view.question, { kind, image });
+    }
     if (this.phase === 'answering' || this.phase === 'reveal') {
       view.answeredCount = players.filter((player) => player.answers.has(this.index)).length;
     }
@@ -325,7 +358,7 @@ export class Game {
       score: player.score,
       correctCount: player.correctCount,
       correctMs: player.correctMs,
-      points: this.quiz.questions.map((_, index) => player.answers.get(index)?.points ?? 0),
+      points: this.quiz.questions.flatMap((question, index) => (isInfoSlide(question) ? [] : [player.answers.get(index)?.points ?? 0])),
     }));
   }
 }

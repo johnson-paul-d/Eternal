@@ -26,6 +26,7 @@ const SHAPES = [
   { name: 'slant', path: 'M34 12H98L66 88H2Z' },
 ];
 export const shapeName = (index) => SHAPES[index].name;
+export const LETTERS = ['A', 'B', 'C', 'D'];
 
 export function shape(index) {
   return icon(SHAPES[index].path, 'shape');
@@ -61,12 +62,50 @@ const LINES = {
   live: 'M12 10.500A1.500 1.500 0 1 1 12 13.500 1.500 1.500 0 0 1 12 10.500ZM7.500 16.500A6.400 6.400 0 0 1 7.500 7.500M16.500 7.500A6.400 6.400 0 0 1 16.500 16.500M4.700 19.300A10.300 10.300 0 0 1 4.700 4.700M19.300 4.700A10.300 10.300 0 0 1 19.300 19.300',
   shuffle: 'M4 7H8L16 17H20M4 17H8L16 7H20M17.500 4.500 20 7 17.500 9.500M17.500 14.500 20 17 17.500 19.500',
   exit: 'M14 4H5V20H14M10 12H20M16.500 8.500 20 12 16.500 15.500',
+  photos: 'M3.5 4H11V11H3.5ZM13 4H20.5V11H13ZM3.5 13H11V20H3.5ZM13 13H20.5V20H13ZM3.500 9.500 6 7.500 9 10.500M13 18.500 15.500 16.500 18.500 19.500',
+  canvas: 'M4 8V4H8M16 4H20V8M20 16V20H16M8 20H4V16M9 9H15V15H9Z',
+  text: 'M5 7V4.500H19V7M12 4.500V19.500M9 19.500H15',
+  shapes: 'M4 4H13V13H4ZM11 15.500A4.500 4.500 0 1 0 20 15.500 4.500 4.500 0 1 0 11 15.500Z',
+  answer: 'M3.500 7H20.500V17H3.500ZM7 12 9 14 12.500 10.500M15.500 12H17.500',
+  clock: 'M12 3.500A8.500 8.500 0 1 1 12 20.500 8.500 8.500 0 0 1 12 3.500ZM12 7.500V12L15 14',
+  people: 'M9 11A3.300 3.300 0 1 0 9 4.400 3.300 3.300 0 0 0 9 11ZM3 19.500C3 16 5.500 14.300 9 14.300S15 16 15 19.500M16 4.800A3 3 0 0 1 16 10.600M17.800 14.600C20 15.400 21 17 21 19.500',
+  alignLeft: 'M4 6H20M4 12H14M4 18H17', alignCentre: 'M4 6H20M7 12H17M5.500 18H18.500', alignRight: 'M4 6H20M10 12H20M7 18H20',
+  toFront: 'M5 4H19M12 20V8M7.500 12.500 12 8 16.500 12.500', forward: 'M12 19V6M7.500 10.500 12 6 16.500 10.500',
+  backward: 'M12 5V18M7.500 13.500 12 18 16.500 13.500', toBack: 'M5 20H19M12 4V16M7.500 11.500 12 16 16.500 11.500',
+  sideLeft: 'M4 4V20M8 8H18V16H8Z', sideMiddle: 'M12 3V6.500M12 17.500V21M6 7H18V17H6Z', sideRight: 'M20 4V20M6 8H16V16H6Z',
+  sideTop: 'M4 4H20M8 8H16V18H8Z', sideCentre: 'M3 12H6.500M17.500 12H21M7 6H17V18H7Z', sideBottom: 'M4 20H20M8 6H16V16H8Z',
 };
 export function glyph(name, className = 'glyph') {
   const svg = icon(LINES[name], className);
   svg.setAttribute('viewBox', '0 0 24 24');
   return svg;
 }
+/** White or near-black words, whichever reads better on a colour. */
+export function inkFor(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (light + 0.05) >= (light + 0.05) / 0.056 ? '#ffffff' : '#101114';
+}
+
+/** The look of an answer that has its own colour instead of one of the usual four. */
+export const tileStyle = (colour) => (colour
+  ? { '--tile': colour, '--tile-top': `color-mix(in srgb, ${colour} 86%, white)`, '--tile-ink': inkFor(colour) } : {});
+
+/**
+ * The inside of an answer tile: its shape and words, or a picture above a coloured label.
+ * With `small`, a picture sits beside the words instead, for lists where only some answers have one.
+ */
+export function answerFace(index, { words = '', picture = '', fit = 'cover', small = false, mark = null }) {
+  const name = h('span', { class: 'tile-words' }, words);
+  if (!picture) return [shape(index), name, mark];
+  const photo = h('img', {
+    class: `tile-picture ${fit === 'contain' ? 'is-whole' : ''}`, src: picture, alt: words || `Picture ${LETTERS[index]}`,
+    referrerPolicy: 'no-referrer', onerror: () => photo.classList.add('is-missing'),
+  });
+  if (small) return [shape(index), photo, name, mark];
+  return [photo, h('div', { class: 'tile-label' }, shape(index), name, mark)];
+}
+
 /** Six dots that say "drag me". */
 export function gripDots() {
   const svg = icon('M8 5.500h.01M16 5.500h.01M8 12h.01M16 12h.01M8 18.500h.01M16 18.500h.01', 'glyph dots');

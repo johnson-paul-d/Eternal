@@ -1,29 +1,78 @@
-// Quizzes live in this browser only (localStorage). Export and import move them between browsers.
+// Quizzes live in this browser only. Export and import move them between browsers.
+// They are kept in the browser's database (IndexedDB), because pictures soon fill the 5 MB that
+// localStorage allows. Quizzes saved there by earlier versions are brought over automatically.
 import { checkQuiz, defaultSettings, defaultTheme } from './quiz-format.js';
 import { sampleQuiz } from './sample-quiz.js';
 import { storage } from './ui.js';
 
-const KEY = 'quiz.quizzes';
+const OLD_KEY = 'quiz.quizzes';
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+let database = null; // Stays null when the browser has no database to offer, for example in some private windows.
+let quizzes = [];
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('eternal-quiz', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('saved');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('The quiz database is busy.'));
+  });
+}
+
+/** Runs one read or write, and resolves once it is safely finished. */
+function use(mode, work) {
+  return new Promise((resolve, reject) => {
+    const change = database.transaction('saved', mode);
+    const request = work(change.objectStore('saved'));
+    change.oncomplete = () => resolve(request.result);
+    change.onabort = () => reject(change.error);
+  });
+}
 
 /** Brings a saved quiz up to date: adds newer settings, and drops empty answer slots older versions kept. */
 function upgrade(quiz) {
   quiz.theme = { ...defaultTheme(), ...quiz.theme };
   quiz.settings = { ...defaultSettings(), ...quiz.settings };
   for (const question of quiz.questions) {
+    question.kind ??= 'choice';
+    if (question.kind !== 'choice') continue;
     while (question.answers.length > 2 && !question.answers.at(-1).trim() && question.correct < question.answers.length - 1) question.answers.pop();
   }
   return quiz;
 }
 
-let quizzes = storage.get(KEY);
-if (!Array.isArray(quizzes)) quizzes = [{ id: newId(), ...structuredClone(sampleQuiz) }];
-quizzes.forEach(upgrade);
+/** Reads the saved quizzes. Call once, before anything else here. */
+export async function loadQuizzes() {
+  let saved;
+  try {
+    database = await openDatabase();
+    saved = await use('readonly', (all) => all.get('quizzes'));
+  } catch (error) {
+    console.warn('Saving in localStorage instead:', error?.message);
+    database = null;
+  }
+  const moving = !Array.isArray(saved);
+  if (moving) saved = storage.get(OLD_KEY);
+  quizzes = Array.isArray(saved) ? saved : [{ id: newId(), ...structuredClone(sampleQuiz) }];
+  quizzes.forEach(upgrade);
+  if (moving) await saveQuizzes(); // The old copy is left alone, as a spare.
+}
+
+/** Resolves to false if the browser refused to save, usually because it is full. */
+export async function saveQuizzes() {
+  if (!database) return storage.set(OLD_KEY, quizzes);
+  try {
+    await use('readwrite', (all) => all.put(quizzes, 'quizzes'));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const listQuizzes = () => quizzes;
 export const getQuiz = (id) => quizzes.find((quiz) => quiz.id === id);
-/** Returns false if the browser refused to save, usually because it is full. */
-export const saveQuizzes = () => storage.set(KEY, quizzes);
 export function addQuiz(data, afterId) {
   const quiz = upgrade({ id: newId(), ...structuredClone(data) });
   const at = afterId ? quizzes.findIndex(({ id }) => id === afterId) + 1 : quizzes.length;

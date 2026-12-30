@@ -49,10 +49,18 @@ h1, h2 { font-weight: 600; line-height: 1.14; text-wrap: balance; letter-spacing
 .has-3d .mark-slot img { visibility: hidden; }
 
 .slab {
-  color: #fff; border: 1px solid rgb(255 255 255 / .16);
+  color: var(--tile-ink, #fff); border: 1px solid rgb(255 255 255 / .16);
   background: linear-gradient(180deg, var(--tile-top), var(--tile) 70%);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 14px 28px -14px var(--shade);
 }
+/* A picture as an answer: the photo above, and a coloured label with the shape below. */
+.slab.has-picture { flex-direction: column; align-items: stretch; gap: 0; padding: 0; overflow: hidden; background: var(--tile); }
+.tile-picture { object-fit: cover; object-position: 50% 32%; background: rgb(0 0 0 / .28); pointer-events: none; }
+.has-picture > .tile-picture { flex: 1; width: 100%; height: 0; min-height: 0; }
+.tile-picture.is-whole { object-fit: contain; background: #fff; }
+.tile-picture.is-missing { visibility: hidden; }
+.tile-label { flex: none; display: flex; align-items: center; }
+.tile-words { flex: 1; min-width: 0; }
 .double { padding: .1em .7em; border-radius: 99px; border: 1px solid var(--accent); color: var(--text); }
 
 .button {
