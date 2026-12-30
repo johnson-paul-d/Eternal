@@ -1,4 +1,5 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
+import { isInfoSlide } from '../public/js/quiz-format.js';
 
 /** Returns the numbers 0 to n-1 in a random order. */
 function shuffled(n, random) {
@@ -10,28 +11,20 @@ function shuffled(n, random) {
   return order;
 }
 
-/**
- * Gets a checked quiz ready to play: applies the shuffle settings, and moves uploaded pictures out
- * of the quiz so they are fetched once instead of being sent with every update.
- * Returns { quiz, pictures } where pictures maps an unguessable key to { type, data }.
- */
+/** Gets a checked quiz ready to play by applying its shuffle settings. Returns a new quiz. */
 export function prepareQuiz(source, random = randomInt) {
-  const pictures = new Map();
-  let questions = source.questions.map((question) => {
-    let { answers, correct, image } = question;
-    if (source.settings.shuffleAnswers) {
-      const order = shuffled(answers.length, random);
-      answers = order.map((i) => question.answers[i]);
-      correct = order.indexOf(question.correct);
-    }
-    if (image.startsWith('data:')) {
-      const [, type, data] = image.match(/^data:(image\/[a-z]+);base64,(.*)$/);
-      const key = randomBytes(16).toString('hex');
-      pictures.set(key, { type, data: Buffer.from(data, 'base64') });
-      image = `/picture/${key}`;
-    }
-    return { ...question, answers, correct, image };
+  const questions = source.questions.map((question) => {
+    if (!source.settings.shuffleAnswers || !question.answers.length) return question;
+    const order = shuffled(question.answers.length, random);
+    const ready = { ...question, answers: order.map((i) => question.answers[i]), correct: order.indexOf(question.correct) };
+    if (question.pictures) ready.pictures = order.map((i) => question.pictures[i]);
+    return ready;
   });
-  if (source.settings.shuffleQuestions) questions = shuffled(questions.length, random).map((i) => questions[i]);
-  return { quiz: { ...source, questions }, pictures };
+  if (source.settings.shuffleQuestions) {
+    // Slides without answers, such as a welcome, stay where they were put.
+    const places = questions.flatMap((question, i) => (isInfoSlide(question) ? [] : [i]));
+    const mixed = shuffled(places.length, random).map((i) => questions[places[i]]);
+    places.forEach((place, i) => { questions[place] = mixed[i]; });
+  }
+  return { ...source, questions };
 }

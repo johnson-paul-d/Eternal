@@ -11,7 +11,7 @@ import { createApp } from '../src/app.js';
 
 const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
 const PASSWORD = 'e2e-only-password';
-await rm(SHOTS, { recursive: true, force: true });
+if (!process.env.ONLY) await rm(SHOTS, { recursive: true, force: true });
 await mkdir(SHOTS, { recursive: true });
 
 const server = createApp({ hostPassword: PASSWORD });
@@ -80,7 +80,11 @@ const inspect = (page) => page.evaluate(() => {
 });
 
 /** Every piece of visible text, with its colour and place on screen. */
-const listText = (page) => page.evaluate(() => [...document.querySelectorAll('body *')]
+const listText = (page) => page.evaluate(() => {
+  // Colours can be written in many ways. Painting one pixel turns any of them into plain red, green and blue.
+  const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  const plain = (colour) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data; return `rgba(${r}, ${g}, ${b}, ${a})`; };
+  return [...document.querySelectorAll('body *')]
   .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('svg, option, .confetti, .avatar, .drag-ghost, .thumb, :disabled')
     && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
   .map((el) => {
@@ -95,8 +99,9 @@ const listText = (page) => page.evaluate(() => [...document.querySelectorAll('bo
     const list = el.closest('.players-box ul')?.getBoundingClientRect();
     const scrolledAway = list && (top < list.top || top + height > list.bottom);
     const hidden = covered || scrolledAway || (middle?.closest('.notice') && !el.closest('.notice'));
-    return { text: el.textContent.trim().slice(0, 40), left, top, width, height, colour: style.color, size: parseFloat(style.fontSize), hidden: Boolean(hidden) };
-  }).filter((t) => !t.hidden && t.width > 4 && !/, 0\)$/.test(t.colour))); // Metallic numerals have no plain text colour.
+    return { text: el.textContent.trim().slice(0, 40), left, top, width, height, colour: plain(style.color), size: parseFloat(style.fontSize), hidden: Boolean(hidden) };
+  }).filter((t) => !t.hidden && t.width > 4 && !/, 0\)$/.test(t.colour)); // Metallic numerals have no plain text colour.
+});
 
 /** Measures real contrast from the screenshot, because glass and 3D lighting change what is behind the words. */
 const lab = await (await browser.newContext()).newPage();
@@ -139,10 +144,13 @@ let shotNumber = 0;
 const began = Date.now();
 async function shot(page, name) {
   shotNumber += 1;
-  if (process.env.TIMES) console.log(`${((Date.now() - began) / 1000).toFixed(1)}s ${name}`);
   const file = `${SHOTS}${String(shotNumber).padStart(2, '0')}-${name}.png`;
-  const texts = await listText(page);
+  const before = await listText(page);
   const png = await page.screenshot({ path: file });
+  // The game does not wait for the camera. Words that came, went or moved meanwhile may not be in the picture.
+  const after = await listText(page);
+  const texts = before.filter((a) => after.some((b) => a.text === b.text && Math.abs(a.left - b.left) < 2 && Math.abs(a.top - b.top) < 2));
+  if (process.env.TIMES) console.log(`${((Date.now() - began) / 1000).toFixed(1)}s ${name} (${texts.length} of ${before.length} texts)`);
   const note = (found) => found.forEach((problem) => problems.push(`${name}: ${problem}`));
   note(await inspect(page));
   measuring.push(lowContrast(png, texts, 1).then(note)); // Runs on while the game continues.
@@ -208,7 +216,8 @@ async function checkBuilder() {
   await host.getByText('Line 1: Put a star').waitFor();
   await shot(host, 'admin-paste-list');
   await host.getByRole('button', { name: 'Cancel' }).click();
-  const order = () => host.locator('.rail-item .thumb p').allInnerTexts();
+  // The floating copy glides into place after letting go, so wait for it to be gone.
+  const order = async () => { await host.locator('.drag-ghost').waitFor({ state: 'detached' }); return host.locator('.rail .thumb p').allInnerTexts(); };
   assert.deepEqual(await order(), ['One?', 'Two?', 'Three?'], 'the untouched blank question was replaced');
 
   // Reorder questions: with the mouse, then with the keyboard.
@@ -355,6 +364,247 @@ function joinCrowd(code, first, last) {
   });
 }
 
+/** Draws photos in the page, since the tests carry no picture files. Returns them as files to choose or drop. */
+async function drawPhotos(page) {
+  const drawn = await page.evaluate(() => [[1500, 1000, '#5c86b8', '#2c3f4d'], [900, 1300, '#c9b8a4', '#7b4a2f'], [1100, 1100, '#b85c5c', '#4d2c2c'], [1600, 900, '#7f9c86', '#26443a']].map(([width, height, sky, ground], i) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width, height });
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = sky; pen.fillRect(0, 0, width, height);
+    pen.fillStyle = ground; pen.beginPath(); pen.moveTo(0, height);
+    for (let x = 0; x <= 60; x++) pen.lineTo((width * x) / 60, height * (0.62 + 0.13 * Math.sin(x / (3 + i) + i)));
+    pen.lineTo(width, height); pen.fill();
+    pen.fillStyle = '#f4ead8'; pen.beginPath(); pen.arc(width * (0.3 + i * 0.13), height * 0.3, height * 0.1, 0, 7); pen.fill();
+    return canvas.toDataURL('image/jpeg', 0.9);
+  }));
+  return drawn.map((data, i) => ({ name: `photo-${i + 1}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(data.split(',')[1], 'base64') }));
+}
+/** Drops a file at the middle of an element, the way dragging it in from a folder does. */
+async function dropFile(page, target, file) {
+  const box = await target.boundingBox();
+  const dataTransfer = await page.evaluateHandle(({ name, type, bytes }) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type }));
+    return data;
+  }, { name: file.name, type: file.mimeType, bytes: file.buffer.toString('base64') });
+  const point = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+  for (const type of ['dragenter', 'dragover', 'drop']) await target.dispatchEvent(type, { dataTransfer, ...point });
+}
+/** The quiz as the browser has saved it. */
+async function savedQuiz(page, title) {
+  if (await page.locator('.save-status').count()) await page.getByText('Saved in this browser').waitFor();
+  return page.evaluate((wanted) => new Promise((resolve) => {
+    const request = indexedDB.open('eternal-quiz');
+    request.onsuccess = () => {
+      const read = request.result.transaction('saved').objectStore('saved').get('quizzes');
+      read.onsuccess = () => { request.result.close(); resolve(read.result.find((quiz) => quiz.title === wanted)); };
+    };
+  }), title);
+}
+const loaded = (images) => images.evaluateAll((all) => all.every((image) => image.complete && image.naturalWidth > 0));
+
+/** Photos as answers: filling, dropping, reordering and playing them on the big screen and a phone. */
+async function checkPictureAnswers() {
+  const host = await open('picture answers', { width: 1440, height: 810 });
+  await signIn(host);
+  const photos = await drawPhotos(host);
+  await host.getByRole('button', { name: 'New quiz' }).click();
+  await host.getByLabel('Quiz title').fill('Photo round');
+  await host.getByRole('button', { name: 'Picture answers' }).click();
+  await host.getByRole('button', { name: 'Edit question 1' }).click();
+  await host.getByRole('button', { name: 'Delete', exact: true }).click();
+  assert.equal(await host.locator('.picture-drop, .canvas-picture').count(), 0, 'no centre picture in this template');
+  await host.getByText('Write the question. Add at least 2 pictures.').waitFor();
+  await host.waitForTimeout(300);
+  await shot(host, 'admin-photo-answers-empty');
+  await host.getByLabel('Question text').fill('Which view is from our roof?');
+
+  // Choose three files at once from tile B: the first goes there, the others fill the empty tiles.
+  const [chooser] = await Promise.all([host.waitForEvent('filechooser'), host.getByRole('button', { name: 'Add photo B' }).click()]);
+  await chooser.setFiles(photos.slice(0, 3));
+  await host.waitForFunction(() => document.querySelectorAll('.photo-area img').length === 3);
+  await dropFile(host, host.locator('.photo-tile').nth(3), photos[3]);
+  await host.waitForFunction(() => document.querySelectorAll('.photo-area img').length === 4);
+  let [question] = (await savedQuiz(host, 'Photo round')).questions;
+  const [b, a, c, d] = [1, 0, 2, 3].map((i) => question.pictures[i]);
+  assert.equal(new Set([a, b, c, d]).size, 4, 'four different photos');
+  assert.ok(question.pictures.every((picture) => picture.startsWith('data:image/webp') && picture.length < 220_000), 'answer photos are kept small, because phones load them too');
+
+  await host.getByLabel('Answer A', { exact: true }).fill('Old office');
+  await host.getByLabel('Answer D', { exact: true }).fill('A longer caption that needs a second line');
+  await host.getByRole('button', { name: 'Answer A (hexagon) is right' }).click();
+  // Drag the photo itself, not just the dots. Its caption and the right answer have to come along.
+  await drag(host, host.locator('.photo-area').nth(0), host.locator('.photo-tile').nth(2));
+  await host.screenshot({ path: `${SHOTS}admin-dragging-photo.png` });
+  await host.mouse.up();
+  await host.waitForTimeout(300);
+  [question] = (await savedQuiz(host, 'Photo round')).questions;
+  assert.deepEqual(question.pictures, [b, c, a, d]);
+  assert.deepEqual([question.answers[2], question.correct], ['Old office', 2]);
+
+  // Words and back again keeps the photos.
+  await host.getByRole('radio', { name: 'Words' }).check();
+  await host.locator('.picture-drop').waitFor();
+  await host.getByRole('radio', { name: 'Pictures' }).check();
+  assert.equal(await host.locator('.photo-area img').count(), 4);
+  await host.mouse.move(700, 780);
+  await host.waitForTimeout(400);
+  await shot(host, 'admin-photo-answers');
+
+  // Play it.
+  await host.setViewportSize({ width: 1920, height: 1080 });
+  await host.getByRole('button', { name: 'Generate code' }).click();
+  await host.getByRole('button', { name: 'Open the lobby' }).click();
+  const code = (await host.locator('.ticket .code').innerText()).replace(/\s/g, '');
+  const phone = await open('picture phone', PHONE, { hasTouch: true, isMobile: true });
+  await phone.goto(`${url}/?code=${code}`);
+  await phone.getByLabel('Nickname').fill('Priya');
+  await phone.getByRole('button', { name: 'Join game' }).tap();
+  const crowd = joinCrowd(code, 2, 39);
+  const silent = connect(url, { forceNew: true, transports: ['websocket'] }); // Never answers, so the question stays open.
+  await silent.emitWithAck('player:join', { code, name: 'Thinking', secret: 'f'.repeat(32) });
+  await host.locator('.crowd h2', { hasText: '40 players' }).waitFor();
+  await host.locator('.main-action').click();
+  await phone.locator('.answers.is-pictures').waitFor({ timeout: 10_000 });
+  await host.waitForTimeout(900);
+  assert.ok(await loaded(host.locator('.answers .tile-picture')), 'all photos show on the big screen');
+  assert.ok(await loaded(phone.locator('.answers .tile-picture')), 'all photos show on the phone');
+  await shot(host, 'host-photo-answers');
+  await shot(phone, 'phone-photo-answers');
+  await phone.locator('.answer').nth(0).tap();
+  await phone.waitForTimeout(300);
+  await shot(phone, 'phone-photo-locked-in');
+  await host.getByRole('button', { name: 'Skip' }).click();
+  await host.locator('.phase-reveal .votes').waitFor();
+  await host.waitForTimeout(1300);
+  await shot(host, 'host-photo-result');
+  await phone.getByText('Not this time').waitFor();
+  assert.ok(await loaded(phone.locator('.right-answer .tile-picture')), 'the right photo shows on the phone');
+  await phone.waitForTimeout(700);
+  await shot(phone, 'phone-photo-result');
+  [...crowd, silent].forEach((socket) => socket.disconnect());
+  await Promise.all([host.context().close(), phone.context().close()]);
+}
+
+/** A custom slide: everything placed by hand, then checked against the big screen. */
+async function checkCustomSlide() {
+  const host = await open('custom slide', { width: 1600, height: 900 });
+  await signIn(host);
+  const photos = await drawPhotos(host);
+  await host.getByRole('button', { name: 'New quiz' }).click();
+  await host.getByLabel('Quiz title').fill('Made by hand');
+  await host.getByRole('button', { name: 'Custom slide' }).click();
+  await host.getByRole('button', { name: 'Edit question 1' }).click();
+  await host.getByRole('button', { name: 'Delete', exact: true }).click();
+  await host.getByText('This slide is empty').waitFor();
+  const canvas = host.locator('.canvas');
+  const items = host.locator('.canvas .el');
+  const at = async (x, y) => { const box = await canvas.boundingBox(); return [box.x + (x * box.width) / 100, box.y + (y * box.width) / 100]; };
+  const write = async (item, words) => { await item.focus(); await host.keyboard.press('Enter'); await host.keyboard.type(words); await host.keyboard.press('Escape'); };
+
+  // An information slide: a layout, words typed in place, and a photo dropped in.
+  await host.getByRole('button', { name: 'Photo left' }).click();
+  await write(items.nth(1), 'Welcome to the town hall');
+  await write(items.nth(2), 'Two rounds, then the winners.');
+  await dropFile(host, items.nth(0), photos[0]);
+  await host.locator('.canvas .el-picture img').waitFor();
+  await host.keyboard.press('Escape');
+  await host.getByRole('button', { name: 'Shape', exact: true }).click();
+  await host.getByRole('radio', { name: 'Line', exact: true }).check();
+  await host.getByRole('button', { name: 'Colour: Gold' }).click();
+  const [from, to] = [await at(50, 18.2), await at(64, 11)];
+  await host.mouse.move(...from);
+  await host.mouse.down();
+  await host.mouse.move(...to, { steps: 8 });
+  assert.equal(await host.locator('.guide.is-vertical').isVisible(), true, 'shows a guide when it lines up with the heading');
+  await host.screenshot({ path: `${SHOTS}admin-slide-lining-up.png` });
+  await host.mouse.up();
+  await host.waitForTimeout(300);
+  await shot(host, 'admin-slide-item');
+  await host.keyboard.press('Escape');
+
+  // A question slide, starting from a normal question.
+  await host.getByRole('button', { name: 'Multiple choice' }).click();
+  await host.getByLabel('Question text').fill('Where was the first office?');
+  for (const [letter, words] of [['A', 'Pune'], ['B', 'Kochi'], ['C', 'Chennai'], ['D', 'Mysuru']]) await host.getByLabel(`Answer ${letter}`, { exact: true }).fill(words);
+  await host.getByRole('button', { name: 'Answer C (cross) is right' }).click();
+  await host.getByRole('button', { name: 'Customise freely' }).click();
+  await canvas.locator('.el-answer').first().waitFor();
+  assert.equal(await canvas.locator('.el-answer').count(), 4);
+  // Move the heading, recolour one answer, give another a photo, and remove one.
+  await canvas.locator('.el-answer').nth(3).focus();
+  await host.keyboard.press('Delete');
+  await canvas.locator('.el-answer').nth(0).focus();
+  await host.getByRole('button', { name: 'Tile colour: Gold' }).click();
+  await dropFile(host, canvas.locator('.el-answer').nth(1), photos[2]);
+  await canvas.locator('.el-answer img').waitFor();
+  await canvas.locator('.el-text').first().focus();
+  for (let i = 0; i < 3; i++) await host.keyboard.press('Shift+ArrowUp');
+  await host.getByRole('button', { name: 'Back to the slide' }).click();
+  await host.getByLabel('Words on phones').fill('The very first office?');
+  await host.waitForTimeout(400);
+  await shot(host, 'admin-slide-question');
+
+  const saved = await savedQuiz(host, 'Made by hand');
+  assert.deepEqual(saved.questions.map((q) => q.kind), ['custom', 'custom']);
+  assert.deepEqual([saved.questions[1].answers, saved.questions[1].correct, saved.questions[1].colours], [['Pune', 'Kochi', 'Chennai'], 2, ['#e3bd63', '', '']]);
+  await host.getByText('1 question, 1 slide').waitFor();
+
+  // Where everything sits, in slide units: the same in the builder and on the big screen.
+  const places = (page, slide) => page.evaluate((selector) => {
+    const box = document.querySelector(selector).getBoundingClientRect();
+    return [...document.querySelectorAll(`${selector} .el`)].map((el) => {
+      const own = el.getBoundingClientRect();
+      return [own.left - box.left, own.top - box.top, own.width, own.height].map((n) => (n / box.width) * 100);
+    });
+  }, slide);
+  const same = (built, live, name) => built.forEach((place, i) => place.forEach((n, side) => assert.ok(Math.abs(n - live[i][side]) < 0.45, `${name}: item ${i + 1} sits at ${live[i]} instead of ${place}`)));
+  const questionPlaces = await places(host, '.canvas .slide');
+  await host.getByRole('button', { name: 'Edit question 1' }).click();
+  const slidePlaces = await places(host, '.canvas .slide');
+
+  await host.setViewportSize({ width: 1920, height: 1080 });
+  await host.getByRole('button', { name: 'Generate code' }).click();
+  await host.getByRole('button', { name: 'Open the lobby' }).click();
+  const code = (await host.locator('.ticket .code').innerText()).replace(/\s/g, '');
+  const phone = await open('custom phone', PHONE, { hasTouch: true, isMobile: true });
+  await phone.goto(`${url}/?code=${code}`);
+  await phone.getByLabel('Nickname').fill('Rahul');
+  await phone.getByRole('button', { name: 'Join game' }).tap();
+  const crowd = joinCrowd(code, 2, 40);
+  await host.locator('.crowd h2', { hasText: '40 players' }).waitFor();
+  const main = host.locator('.main-action');
+  await main.click();
+  await host.locator('.phase-slide .slide').waitFor();
+  await host.waitForTimeout(900);
+  same(slidePlaces, await places(host, '.stage .slide'), 'information slide');
+  await shot(host, 'host-info-slide');
+  await phone.getByText('Welcome to the town hall').waitFor();
+  await phone.waitForTimeout(700);
+  await shot(phone, 'phone-info-slide');
+  await main.click();
+  await host.locator('.phase-intro .slide').waitFor();
+  assert.equal(await host.locator('.stage .el-answer').count(), 0, 'answers stay hidden while people read');
+  await host.locator('.phase-answering .el-answer').first().waitFor({ timeout: 10_000 });
+  await host.waitForTimeout(700);
+  same(questionPlaces, await places(host, '.stage .slide'), 'question slide');
+  const secondsLeft = async () => Number((await host.locator('.stage .el-timer strong').innerText()));
+  const [before] = [await secondsLeft(), await host.waitForTimeout(1300)];
+  const after = await secondsLeft();
+  assert.ok(after < before && before <= 20 && after > 5, `the countdown on the slide is live (${before}, then ${after})`);
+  assert.match(await host.locator('.stage .el-counter').innerText(), /of 40 answered/);
+  await shot(host, 'host-custom-question');
+  await phone.getByText('The very first office?').waitFor();
+  assert.equal(await phone.locator('.answer').nth(0).evaluate((el) => getComputedStyle(el).color), 'rgb(16, 17, 20)', 'dark words on the gold answer');
+  await shot(phone, 'phone-custom-question');
+  await phone.locator('.answer').nth(2).tap();
+  await host.locator('.phase-reveal .votes').waitFor();
+  await host.waitForTimeout(1300);
+  await shot(host, 'host-custom-result');
+  await phone.getByText('Correct', { exact: true }).waitFor();
+  crowd.forEach((socket) => socket.disconnect());
+  await Promise.all([host.context().close(), phone.context().close()]);
+}
+
 async function openLobby(host, title) {
   await host.locator('.quiz-card', { hasText: title }).getByRole('button', { name: 'Generate code' }).click();
   await host.getByRole('button', { name: 'Open the lobby' }).click();
@@ -366,6 +616,36 @@ async function createGame(host, quiz) {
   await importFile(host, 'quiz.json', { quizzes: [quiz] });
   await openLobby(host, quiz.title);
   return (await host.locator('.ticket .code').innerText()).replace(/\s/g, '');
+}
+
+/** Quizzes made with earlier versions were kept in localStorage. They have to appear, and stay. */
+async function checkOldQuizzes() {
+  const host = await open('old quizzes', { width: 1366, height: 768 });
+  await host.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', 'yes');
+    localStorage.setItem('quiz.quizzes', JSON.stringify([
+      { id: 'a1', title: 'From the first version', questions: [{ text: 'Old question?', answers: ['Yes', 'No', '', ''], correct: 1, timeLimit: 20, double: false, image: '' }] },
+      { id: 'b2', title: 'From the second version', theme: { preset: 'evergreen', accent: '' }, settings: { code: '123321' }, questions: [{ text: 'Newer?', answers: ['A', 'B', 'C'], correct: 0, timeLimit: 30, double: true, image: '' }] },
+    ]));
+  });
+  await host.goto(`${url}/admin`);
+  await host.getByLabel('Host password').fill(PASSWORD);
+  await host.getByRole('button', { name: 'Sign in' }).click();
+  await host.getByRole('heading', { name: 'From the second version' }).waitFor();
+  assert.equal(await host.locator('.quiz-card').count(), 2);
+  await host.locator('.quiz-card', { hasText: 'From the first version' }).getByRole('button', { name: 'Edit', exact: true }).click();
+  assert.deepEqual(await host.locator('.tile-edit textarea').evaluateAll((fields) => fields.map((f) => f.value)), ['Yes', 'No']);
+  assert.equal(await host.locator('.tile-edit.is-right textarea').inputValue(), 'No');
+  await host.getByLabel('Question text').fill('Old question, new words?');
+  await savedQuiz(host, 'From the first version');
+  // From here on the old copy is no longer needed.
+  await host.evaluate(() => localStorage.removeItem('quiz.quizzes'));
+  await host.reload();
+  await host.locator('.quiz-card', { hasText: 'From the second version' }).waitFor();
+  const kept = await savedQuiz(host, 'From the first version').catch(() => null);
+  assert.equal(kept?.questions[0].text, 'Old question, new words?');
+  await host.context().close();
 }
 
 /** A very full lobby: removing a player, and the same screen on a small laptop. */
@@ -586,9 +866,10 @@ async function playGame() {
 }
 
 try {
-  const parts = { playGame, checkBuilder, checkLobby, checkLongText, checkSignalLoss };
-  // ONLY=checkBuilder runs a single part while working on it.
-  await Promise.all(Object.entries(parts).filter(([name]) => !process.env.ONLY || process.env.ONLY === name).map(([, run]) => run()));
+  const parts = { playGame, checkBuilder, checkPictureAnswers, checkCustomSlide, checkOldQuizzes, checkLobby, checkLongText, checkSignalLoss };
+  // ONLY=checkBuilder runs a single part while working on it. Separate several with commas.
+  const only = process.env.ONLY?.split(',');
+  await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(([, run]) => run()));
   await Promise.all(measuring);
 } catch (error) {
   problems.push(error.stack);

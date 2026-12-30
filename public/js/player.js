@@ -1,5 +1,5 @@
 import { stage } from './stage3d.js';
-import { applyTheme, connectToServer, glyph, h, logo, markSlot, number, ordinal, shape, sizeClass, storage } from './ui.js';
+import { answerFace, applyTheme, connectToServer, glyph, h, logo, markSlot, number, ordinal, sizeClass, storage, tileStyle } from './ui.js';
 
 const SESSION = 'quiz.player';
 const app = document.getElementById('app');
@@ -24,7 +24,7 @@ function forget() {
 }
 
 function show(className, ...children) {
-  const mood = { 'screen-lobby': 'show', 'screen-join': 'show', 'screen-message': 'show', 'screen-final': 'podium'  }[className.split(' ')[0]] ?? 'calm';
+  const mood = { 'screen-lobby': 'show', 'screen-join': 'show', 'screen-slide': 'show', 'screen-message': 'show', 'screen-final': 'podium'  }[className.split(' ')[0]] ?? 'calm';
   timers.forEach(clearInterval);
   timers = [];
   app.className = className;
@@ -115,7 +115,7 @@ function setState(next) {
   state = next;
   applyTheme(document.documentElement, state.theme);
   if (state.phase === 'answering') resendTap();
-  const screens = { lobby: showLobby, intro: showIntro, answering: showAnswers, reveal: showResult, leaderboard: showResult, podium: showFinal };
+  const screens = { lobby: showLobby, slide: showSlide, intro: showIntro, answering: showAnswers, reveal: showResult, leaderboard: showResult, podium: showFinal };
   screens[state.phase]();
 }
 
@@ -145,24 +145,38 @@ function showLobby() {
     h('p', {}, 'Look for your name on the big screen. The game starts soon.'));
 }
 
+const questionWords = () => state.question.text || 'Look at the big screen';
+
+/** The big screen is showing a slide. There is nothing to answer yet. */
+function showSlide() {
+  show('screen-slide', statusBar(), h('div', { class: 'slide-body' }, markSlot(),
+    h('h1', { class: sizeClass(questionWords(), 24, 60) }, questionWords()),
+    h('p', {}, state.question.text ? 'Look at the big screen.' : 'The next question is coming up.')));
+}
+
 function showIntro() {
+  // Answer pictures load while you read, so a slow connection does not cost you points.
+  for (const src of state.question.preload ?? []) new Image().src = src;
   show('screen-intro', statusBar(), questionHead(),
-    h('div', { class: 'question-card glass' }, h('h1', { class: `question ${sizeClass(state.question.text, 70, 130)}` }, state.question.text)),
+    h('div', { class: 'question-card glass' }, h('h1', { class: `question ${sizeClass(questionWords(), 70, 130)}` }, questionWords())),
     h('p', {}, 'Answers are coming up'),
     timeBar());
 }
 
 function showAnswers() {
   const chosen = state.yourAnswer ?? (tapped?.questionId === state.questionId ? tapped.choice : null);
-  const buttons = state.question.answers.map((answer, index) => h('button', {
-    class: `answer slab colour-${index} ${sizeClass(answer, 24, 48)} ${chosen === index ? 'is-chosen' : ''}`,
+  const { answers, pictures = [], colours = [], fit } = state.question;
+  const tall = pictures.length > 0 && pictures.every(Boolean);
+  const buttons = answers.map((words, index) => h('button', {
+    class: `answer slab colour-${index} ${tall ? 'has-picture' : ''} ${sizeClass(words, 24, 48)} ${chosen === index ? 'is-chosen' : ''}`,
+    style: tileStyle(colours[index]),
     disabled: chosen !== null,
     onclick: () => tap(index),
-  }, shape(index), h('span', {}, answer)));
+  }, answerFace(index, { words, picture: pictures[index], fit, small: !tall })));
   const locked = h('p', { class: 'locked', role: 'status' }, chosen === null ? 'Tap your answer' : 'Locked in. Wait for the result.');
-  const list = h('div', { class: `answers ${chosen === null ? '' : 'has-choice'}` }, buttons);
+  const list = h('div', { class: `answers ${tall ? 'is-pictures' : ''} ${chosen === null ? '' : 'has-choice'}`, 'data-count': answers.length }, buttons);
   show('screen-answers', statusBar(), questionHead(),
-    h('h1', { class: `question ${sizeClass(state.question.text, 70, 130)}` }, state.question.text),
+    h('h1', { class: `question ${sizeClass(questionWords(), 70, 130)}` }, questionWords()),
     timeBar(), locked, list);
 
   function tap(index) {
@@ -191,7 +205,8 @@ const coin = (face) => h('div', { class: 'coin-space', 'aria-hidden': 'true' },
   h('div', { class: 'coin' }, Array.from({ length: 7 }, (_, layer) => h('i', { style: { '--layer': layer } }, layer === 0 && face))));
 
 function showResult() {
-  const { outcome, points, rightAnswer, rightIndex } = state.result;
+  const { outcome, points, rightAnswer, rightPicture, rightIndex } = state.result;
+  const { colours = [], fit } = state.question;
   const words = {
     right: 'Correct',
     wrong: 'Not this time',
@@ -203,7 +218,8 @@ function showResult() {
       outcome === 'joined-late' ? markSlot() : coin(glyph({ right: 'check', wrong: 'close', 'no-answer': 'dash' }[outcome], 'mark')),
       h('h1', {}, words[outcome]),
       h('p', { class: 'gain' }, `+${number(points)}`)),
-    outcome !== 'right' && h('p', { class: 'right-answer' }, h('span', {}, 'Right answer'), h('strong', { class: `slab colour-${rightIndex}` }, shape(rightIndex), h('span', {}, rightAnswer))),
+    outcome !== 'right' && h('p', { class: 'right-answer' }, h('span', {}, 'Right answer'), h('strong', { class: `slab colour-${rightIndex}`, style: tileStyle(colours[rightIndex]) },
+      answerFace(rightIndex, { words: rightAnswer, picture: rightPicture, fit, small: true }))),
     h('dl', { class: 'totals' },
       h('div', {}, h('dt', {}, 'Total score'), h('dd', {}, number(state.score))),
       h('div', {}, h('dt', {}, 'Your rank'), h('dd', {}, ordinal(state.rank), h('small', {}, ` of ${state.playerCount}`)))));

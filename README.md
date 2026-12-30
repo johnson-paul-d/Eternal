@@ -45,13 +45,23 @@ Open **New quiz**, or **Edit** on one you have.
 - **Add questions:** drag a block into the list, or click it. **Paste a list** adds many at once, one per line: `How many bits are in a byte? | 4 | *8 | 16 | 32`
 - **Reorder:** drag questions in the list, and drag answers by their dots. The right answer moves along. Arrow keys work too.
 - **Pictures:** drop a picture file onto the question. Large photos are made smaller by themselves.
+- **Picture answers:** photos as the answers, with no picture in the middle. Drop one on each tile, or choose several at once. Captions are optional, and phones show the photos too.
+- **Custom slide:** place everything yourself. See below.
 - **Undo:** Ctrl+Z steps back through every change.
 - **Design:** pick one of five themes and your own accent colour. Phones and the big screen both follow it.
 - **Game:** choose a random code each time, or your own 6 digits so the code and QR code never change. Also set a welcome line, the reading time, the leaderboard and shuffling.
 
-Changes are saved as you make them. The browser has room for a few dozen pictures in total, and tells you if it runs out.
+Changes are saved as you make them. One quiz can hold a few hundred photos, and the page tells you if anything runs out of space.
 
 A code works from the moment you press **Generate code** until you end the game, the game sits unused for 3 hours, or the server restarts. If you want to send an invitation days ahead, set your own code and generate it again on the day.
+
+### Custom slides
+
+- **Start** from one of the ready-made layouts, or from **Blank**. **Customise freely** turns any normal question into a custom slide and keeps what you typed.
+- **Add** text, pictures, shapes, answers, a countdown or an answer count from the bar above the slide.
+- **Edit:** click to select, click again to type. Drag to move, pull a corner to resize, and use the round handle to turn. The panel on the right changes fonts, colours, corners, order and more.
+- **Keys:** arrows move, Delete removes, Ctrl+D duplicates, and Ctrl+C and Ctrl+V copy between slides. Hold Alt while dragging to stop things lining up by themselves.
+- **With answers**, it is a normal scored question. **Without answers**, it is an information slide, such as a welcome or a break. It waits until you press **Next**, and does not count as a question.
 
 ## Photo Board
 
@@ -142,6 +152,6 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 ## Where things are
 
 - `server.js`, `src/`: the game server. `src/game.js` holds the rules, `src/scoring.js` the points.
-- `public/`: the player and admin pages. `builder.js` is the quiz builder and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
+- `public/`: the player and admin pages. `builder.js` is the quiz builder, `slide-editor.js` the custom slides, and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
 - `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it.
 - `test/`, `scripts/`, `e2e/`: the checks above.

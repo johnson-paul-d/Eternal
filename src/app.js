@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import QRCode from 'qrcode';
 import { Server } from 'socket.io';
-import { checkQuiz } from '../public/js/quiz-format.js';
+import { LIMITS, checkQuiz, imagesIn, isImageData, mapImages } from '../public/js/quiz-format.js';
 import { mountBoard } from './board-server.js';
 import { Game } from './game.js';
+import { PictureStore } from './pictures.js';
 import { prepareQuiz } from './prepare.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -25,6 +26,7 @@ export const systemClock = {
 export function createApp({ hostPassword, clock = systemClock }) {
   const games = new Map(); // code -> Game
   const hostSessions = new Map(); // token -> expiry time
+  const pictures = new PictureStore({ now: clock.now });
   let badPasswords = [];
 
   const app = express();
@@ -43,18 +45,18 @@ export function createApp({ hostPassword, clock = systemClock }) {
   const photoBoard = mountBoard(app, { hostPassword, clock });
   app.get(['/admin', '/host'], (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
   app.get('/picture/:key', (req, res) => {
-    for (const game of games.values()) {
-      const picture = game.pictures.get(req.params.key);
-      if (picture) { res.set('Cache-Control', 'private, max-age=3600').type(picture.type).send(picture.data); return; }
-    }
-    res.status(404).end();
+    const picture = pictures.get(req.params.key);
+    if (!picture) { res.status(404).end(); return; }
+    // The link belongs to these exact contents, so phones never need to ask again.
+    res.writeHead(200, { 'Content-Type': picture.type, 'Content-Length': picture.data.length, 'Cache-Control': 'private, max-age=604800, immutable' });
+    res.end(picture.data);
   });
   app.use(express.static(PUBLIC_DIR, { maxAge: 0 }));
   app.use((req, res) => res.redirect('/'));
 
   const httpServer = createServer(app);
   // Short heartbeats, so a phone that silently drops off is noticed quickly.
-  const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000, maxHttpBufferSize: 7_000_000 });
+  const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000, maxHttpBufferSize: 2_500_000 });
   photoBoard.attach(io);
 
   // ---- Sending views ---------------------------------------------------------------------------
@@ -72,11 +74,24 @@ export function createApp({ hostPassword, clock = systemClock }) {
 
   function endGame(game) {
     game.dispose();
+    pictures.release(game);
     games.delete(game.code);
     io.to(hostRoom(game.code)).emit('ended', { code: game.code });
     for (const player of game.players.values()) io.to(playerRoom(game.code, player.id)).emit('ended');
     io.socketsLeave(hostRoom(game.code));
   }
+
+  /**
+   * Checks a quiz and gets it ready to play. Pictures normally arrive first, with host:picture. Any
+   * that are still inside the quiz are taken out here.
+   */
+  function readyQuiz(raw) {
+    const { quiz, errors } = checkQuiz(raw);
+    if (errors.length) return { error: errors[0] };
+    const questions = quiz.questions.map((question) => mapImages(question, (image) => (image.startsWith('data:') ? pictures.add(image).link ?? '' : image)));
+    return { quiz: prepareQuiz({ ...quiz, questions }), images: questions.flatMap(imagesIn) };
+  }
+  const missing = { error: 'Some pictures did not arrive. Try again.', missingPictures: true };
 
   /** Uses the host's own code if they set one and it is free. Otherwise makes a random one. */
   function pickCode(wanted) {
@@ -113,7 +128,7 @@ export function createApp({ hostPassword, clock = systemClock }) {
       const respond = typeof reply === 'function' ? reply : () => {};
       try {
         const result = await handler(payload && typeof payload === 'object' ? payload : {});
-        respond(result.error ? { ok: false, error: result.error } : { ok: true, ...result });
+        respond({ ...result, ok: !result.error });
       } catch (error) {
         console.error(`Problem handling "${event}":`, error);
         respond({ ok: false, error: 'Something went wrong. Try again.' });
@@ -150,23 +165,27 @@ export function createApp({ hostPassword, clock = systemClock }) {
     });
 
     onHost('host:create', ({ quiz: rawQuiz }) => {
-      const { quiz, errors } = checkQuiz(rawQuiz);
-      if (errors.length) return { error: errors[0] };
+      const { quiz, images, error: problem } = readyQuiz(rawQuiz);
+      if (problem) return { error: problem };
       if (games.size >= MAX_GAMES) return { error: 'Too many games are open. End one first.' };
       const { code, error } = pickCode(quiz.settings.code);
       if (error) return { error };
-      const ready = prepareQuiz(quiz);
       const game = new Game({
         code,
-        quiz: ready.quiz,
+        quiz,
         clock,
         newId: () => randomBytes(6).toString('hex'),
         onChange: (audience) => broadcast(game, audience),
       });
-      game.pictures = ready.pictures;
+      if (!pictures.claim(images, game)) return missing;
       games.set(game.code, game);
       socket.join(hostRoom(game.code));
       return { state: game.hostView() };
+    });
+
+    onHost('host:picture', ({ data }) => {
+      if (typeof data !== 'string' || data.length > LIMITS.imageData || !isImageData(data)) return { error: 'One of the pictures cannot be used. Replace it and try again.' };
+      return pictures.add(data);
     });
 
     onHostGame('host:open', (game) => {
@@ -203,12 +222,10 @@ export function createApp({ hostPassword, clock = systemClock }) {
     });
 
     onHostGame('host:again', (game, { phaseId, quiz: rawQuiz }) => {
-      const { quiz, errors } = checkQuiz(rawQuiz);
-      if (errors.length) return { error: errors[0] };
-      const ready = prepareQuiz(quiz);
-      const result = game.playAgain(phaseId, ready.quiz);
-      if (!result.error) game.pictures = ready.pictures;
-      return result;
+      const { quiz, images, error } = readyQuiz(rawQuiz);
+      if (error) return { error };
+      if (!pictures.claim(images, game)) return missing;
+      return game.playAgain(phaseId, quiz);
     });
 
     onHostGame('host:end', (game) => {
@@ -280,6 +297,7 @@ export function createApp({ hostPassword, clock = systemClock }) {
     const now = clock.now();
     for (const game of games.values()) if (now - game.lastActivity > IDLE_GAME_MS) endGame(game);
     for (const [token, expires] of hostSessions) if (expires <= now) hostSessions.delete(token);
+    pictures.sweep();
   }, 10 * 60 * 1000);
   sweeper.unref();
 
@@ -289,5 +307,5 @@ export function createApp({ hostPassword, clock = systemClock }) {
     await io.close();
   }
 
-  return { httpServer, io, games, close };
+  return { httpServer, io, games, pictures, close };
 }

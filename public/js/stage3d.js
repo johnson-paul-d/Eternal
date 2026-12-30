@@ -232,6 +232,7 @@ function createStage() {
 
   const now = { base: BASES.onyx, glow: [0.9, 0.9, 0.92], power: 0.6, bright: 0, x: 0, y: 0, size: 0.3, opacity: 0 };
   let slot = null;
+  let ownGlow = null;
   let quality = 1;
   let frame = 0;
   let last = 0;
@@ -263,7 +264,7 @@ function createStage() {
       return next;
     };
     now.base = now.base.map((value, i) => glide(value, theme.base[i]));
-    now.glow = now.glow.map((value, i) => glide(value, (target.glow ?? theme.accent)[i]));
+    now.glow = now.glow.map((value, i) => glide(value, (ownGlow ?? target.glow ?? theme.accent)[i]));
     now.power = glide(now.power, target.power);
     now.bright = glide(now.bright, theme.bright);
     const box = slot?.isConnected ? slot.getBoundingClientRect() : null;
@@ -363,11 +364,13 @@ function createStage() {
   start();
 
   return {
-    mood(name, nextSlot = null) {
+    /** Changes the light. `slot` is where the mark floats, and `colour` replaces the light's usual colour. */
+    mood(name, nextSlot = null, colour = '') {
       canvas.hidden = name === 'off'; // The admin pages are plain, so nothing is drawn behind them.
       slot = nextSlot;
       if (canvas.hidden) { cancelAnimationFrame(frame); frame = 0; return; }
       current = name;
+      ownGlow = colour ? [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16) / 255) : null;
       readTheme();
       start();
     },

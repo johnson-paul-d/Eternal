@@ -28,6 +28,13 @@ function middle(list, el) {
   };
 }
 
+/** Letting go after a drag is not a click on whatever was dragged. */
+function swallowClick() {
+  const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
+  addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => removeEventListener('click', swallow, true), 50);
+}
+
 /** A floating copy of the thing being dragged. */
 function makeGhost(source) {
   const box = source.getBoundingClientRect();
@@ -126,10 +133,7 @@ function track(press, { source, list, item, marker, grid, startsInList, extraTar
     document.documentElement.classList.remove('is-dragging');
     const onExtra = extraTarget?.classList.contains('is-drop-target');
     extraTarget?.classList.remove('is-drop-target');
-    // The release is not a click on whatever was dragged.
-    const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
-    addEventListener('click', swallow, { capture: true, once: true });
-    setTimeout(() => removeEventListener('click', swallow, true), 50);
+    swallowClick();
 
     const landed = marker.isConnected && !cancelled;
     const to = landed ? [...list.querySelectorAll(item)].indexOf(marker) : -1;
@@ -189,7 +193,49 @@ export function dragSource(source, { list, item, makeMarker, extraTarget, onDrop
   });
 }
 
-/** Calls onFile with the first file dropped on `area`, and lights the area up while one is held over it. */
+/**
+ * Lets `source` be dragged onto a free area, such as a slide. onDrop({ x, y }) gets the point where it was
+ * let go. A plain click is left to the source's own click handler.
+ */
+export function dragOnto(source, { target, onDrop }) {
+  source.addEventListener('pointerdown', (press) => {
+    if (press.button !== 0) return;
+    let ghost = null;
+    const over = (event) => {
+      const area = target().getBoundingClientRect();
+      return event.clientX > area.left && event.clientX < area.right && event.clientY > area.top && event.clientY < area.bottom;
+    };
+    const move = (event) => {
+      if (event.pointerId !== press.pointerId) return;
+      if (!ghost) {
+        if (Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < THRESHOLD) return;
+        ({ ghost } = makeGhost(source));
+        document.documentElement.classList.add('is-dragging');
+      }
+      event.preventDefault();
+      ghost.style.transform = `translate(${event.clientX - press.clientX}px, ${event.clientY - press.clientY}px)`;
+      target().classList.toggle('is-drop-target', over(event));
+    };
+    const stop = (event, dropped) => {
+      if (event.pointerId !== undefined && event.pointerId !== press.pointerId) return;
+      for (const [name, fn] of listeners) removeEventListener(name, fn, true);
+      if (!ghost) return;
+      ghost.remove();
+      document.documentElement.classList.remove('is-dragging');
+      target().classList.remove('is-drop-target');
+      swallowClick();
+      if (dropped && over(event)) onDrop({ x: event.clientX, y: event.clientY });
+    };
+    const listeners = [['pointermove', move], ['pointerup', (event) => stop(event, true)], ['pointercancel', (event) => stop(event, false)],
+      ['keydown', (event) => { if (event.key === 'Escape' && ghost) { event.stopPropagation(); stop(event, false); } }]];
+    for (const [name, fn] of listeners) addEventListener(name, fn, { capture: true, passive: false });
+  });
+}
+
+/**
+ * Calls onFile(file, { x, y, files }) when files are dropped on `area`, and lights the area up while
+ * one is held over it. Areas can sit inside each other: the innermost one gets the drop.
+ */
 export function fileDrop(area, onFile) {
   let depth = 0;
   const holdsFile = (event) => [...(event.dataTransfer?.types ?? [])].includes('Files');
@@ -201,8 +247,9 @@ export function fileDrop(area, onFile) {
     if (!holdsFile(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    depth = 0;
-    light(false);
-    if (event.dataTransfer.files[0]) onFile(event.dataTransfer.files[0]);
+    const files = [...event.dataTransfer.files];
+    if (files.length) onFile(files[0], { x: event.clientX, y: event.clientY, files });
   });
+  // A drop anywhere ends the highlight, also when an area inside this one took the file.
+  area.addEventListener('drop', () => { depth = 0; light(false); }, true);
 }

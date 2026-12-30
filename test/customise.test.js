@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { checkQuiz } from '../public/js/quiz-format.js';
+import { PictureStore } from '../src/pictures.js';
 import { prepareQuiz } from '../src/prepare.js';
 import { makeGame, makeQuiz, secretFor, startServer } from './helpers.js';
 
@@ -33,7 +34,7 @@ test('shuffling keeps every question and follows the right answer', () => {
   const right = (q) => `${q.text}: ${q.answers[q.correct]}`;
   const orders = new Set();
   for (let i = 0; i < 40; i++) {
-    const ready = prepareQuiz(quiz).quiz;
+    const ready = prepareQuiz(quiz);
     assert.deepEqual(ready.questions.map(right).sort(), ['Question 1: A', 'Question 2: D', 'Question 3: B']);
     orders.add(ready.questions.map((q) => q.text + q.answers.join('')).join());
   }
@@ -88,6 +89,44 @@ test('uploaded pictures are served by link and never sent inside updates', async
   const response = await fetch(server.url + image);
   assert.equal(response.headers.get('content-type'), 'image/png');
   assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'), PIXEL.split(',')[1]);
+  assert.match(response.headers.get('cache-control'), /immutable/);
   assert.equal((await fetch(`${server.url}/picture/${'0'.repeat(32)}`)).status, 404);
   assert.doesNotMatch(JSON.stringify([host.log.filter((m) => m.event === 'state'), ana.log]), /base64/);
+});
+
+test('pictures can be sent ahead one by one, and a quiz that links to a missing one is refused', async () => {
+  const { socket: host } = await server.host(makeQuiz([{}]));
+  const stranger = await server.client();
+  assert.match((await stranger.ask('host:picture', { data: PIXEL })).error, /Sign in/);
+  for (const data of [undefined, 7, 'hello', 'data:image/svg+xml;base64,PHN2Zz4=', `data:image/png;base64,${'A'.repeat(700_001)}`]) assert.equal((await host.ask('host:picture', { data })).ok, false);
+  const { ok, link } = await host.ask('host:picture', { data: PIXEL });
+  assert.equal(ok, true);
+  assert.equal((await host.ask('host:picture', { data: PIXEL })).link, link, 'the same picture keeps the same link');
+  const quiz = makeQuiz([{ kind: 'pictures', answers: ['', ''], pictures: [link, 'https://example.com/a.png'], correct: 0 }]);
+  const { state } = await host.ask('host:create', { quiz });
+  assert.ok(server.games.has(state.code));
+  const broken = makeQuiz([{ image: `/picture/${'a'.repeat(32)}` }]);
+  const refused = await host.ask('host:create', { quiz: broken });
+  assert.deepEqual([refused.ok, refused.missingPictures], [false, true]);
+});
+
+test('pictures stay while a game uses them, and are cleared away afterwards', () => {
+  let now = 0;
+  const store = new PictureStore({ now: () => now, maxBytes: 90, spareMs: 1000 });
+  const picture = (letter) => `data:image/png;base64,${letter.repeat(40)}`; // 30 bytes each
+  const [a, b, c] = ['A', 'B', 'C'].map((letter) => store.add(picture(letter)).link);
+  const game = {};
+  assert.equal(store.claim([a, 'https://example.com/x.png'], game), true);
+  assert.equal(store.claim([b, `/picture/${'0'.repeat(32)}`], game), false);
+  assert.match(store.add(picture('D')).link, /^\/picture\//, 'makes room by dropping unused pictures');
+  assert.deepEqual([a, b, c].map((link) => Boolean(store.get(link.slice(9)))), [true, false, false]);
+  store.claim([store.add(picture('D')).link, store.add(picture('E')).link], game);
+  assert.match(store.add(picture('F')).error, /no room/);
+  store.release(game);
+  now = 999;
+  store.sweep();
+  assert.equal(store.size, 3, 'recent ones get a little time');
+  now = 1000;
+  store.sweep();
+  assert.equal(store.size, 0);
 });
