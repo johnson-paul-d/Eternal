@@ -12,7 +12,8 @@
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test \"test/*.test.js\"",
     "simulate": "node --env-file-if-exists=.env scripts/simulate.js",
-    "e2e": "node e2e/play.js"
+    "e2e": "node e2e/play.js",
+    "e2e:board": "node e2e/board.js"
   },
   "dependencies": {
     "express": "^5.3.0",

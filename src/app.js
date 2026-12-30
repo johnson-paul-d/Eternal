@@ -5,6 +5,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { Server } from 'socket.io';
 import { checkQuiz } from '../public/js/quiz-format.js';
+import { mountBoard } from './board-server.js';
 import { Game } from './game.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -38,6 +39,7 @@ export function createApp({ hostPassword, clock = systemClock }) {
     next();
   });
   app.get('/healthz', (req, res) => res.type('text').send('ok'));
+  const photoBoard = mountBoard(app, { hostPassword, clock });
   app.get('/host', (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
   app.use(express.static(PUBLIC_DIR, { maxAge: 0 }));
   app.use((req, res) => res.redirect('/'));
@@ -45,6 +47,7 @@ export function createApp({ hostPassword, clock = systemClock }) {
   const httpServer = createServer(app);
   // Short heartbeats, so a phone that silently drops off is noticed quickly.
   const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000 });
+  photoBoard.attach(io);
 
   // ---- Sending views ---------------------------------------------------------------------------
 

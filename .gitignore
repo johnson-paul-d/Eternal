@@ -3,4 +3,5 @@ node_modules/
 .env.*
 !.env.example
 e2e/screenshots/
+e2e/screenshots-board/
 *.log

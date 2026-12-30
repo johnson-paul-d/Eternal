@@ -38,6 +38,27 @@ A live quiz game for 30 to 40 colleagues. You run it from your laptop on a share
 | "Connecting..." stays for over 2 minutes | Use the backup below. |
 | Everyone is back at the join page | The server restarted and that game is lost. Create a new one. |
 
+## Photo Board
+
+A separate feature for farewells, birthdays and thank-yous. You add a photo of one person, colleagues write messages on their phones, and you download a designed PDF to give away. It has its own pages and codes, and does not affect the quiz.
+
+- You open: `https://YOUR-APP.onrender.com/board/host`
+- Colleagues open: `https://YOUR-APP.onrender.com/board`
+
+1. Sign in with the same host password as the quiz.
+2. Enter the name and a headline, add a photo (JPG, PNG or WebP), and drag it to adjust the crop.
+3. Press **Create board** and share your screen. Colleagues scan the QR code or type the code. Each person can write up to 5 messages of 200 characters.
+4. Point at a message and press **Remove** if you need to take it down. Press **Close to new messages** when time is up.
+5. Press **Generate PDF**, look through the pages, then press **Download PDF**. You can go back, collect more messages and generate again.
+6. Press **End board** when you have your PDF.
+
+**Download the PDF before you end the board.** The photo and messages are never saved on the server. They are deleted when you end the board, after 3 hours without activity, or if the server restarts.
+
+- Generate the PDF on a Windows laptop for the intended typefaces. A Mac uses similar ones.
+- The words in the PDF cannot be selected or searched, because each page is saved as a high-quality picture.
+- Ask the person before using their photo, unless it is a surprise you are sure they will welcome.
+- A board holds up to 150 messages, and 5 boards can be open at once.
+
 ## Good to know
 
 - **Do not deploy changes on game day.** A restart ends any game in progress. Render can also restart free apps at any time. This is rare, but keep the backup ready.
@@ -87,6 +108,7 @@ On Windows, type `npm.cmd`. Plain `npm` is often blocked in PowerShell. On a Mac
 | `npm.cmd run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
 | `npm.cmd run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
 | `npm.cmd run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
+| `npm.cmd run e2e:board` | Runs a whole Photo Board in a real browser with 40 people, and checks the PDF |
 
 ## The 3D stage
 
@@ -100,4 +122,5 @@ The room, the lights and the moving Eternal mark are drawn live with WebGL in `p
 
 - `server.js`, `src/`: the game server. `src/game.js` holds the rules, `src/scoring.js` the points.
 - `public/`: the player and host pages. The logo files in `public/brand` were traced from the supplied PNG.
+- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `layout.js` designs the PDF pages.
 - `test/`, `scripts/`, `e2e/`: the checks above.
