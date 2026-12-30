@@ -36,7 +36,7 @@ async function open(name, viewport, extra = {}) {
 const lab = await (await browser.newContext()).newPage();
 async function shot(page, name, { hides = false } = {}) {
   const texts = await page.evaluate(() => {
-    const front = document.querySelector('#connecting:not([hidden])') ?? document.querySelector('dialog[open]') ?? document.body;
+    const front = document.querySelector('#connecting:not([hidden])') ?? [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body; // The one in front.
     return [...front.querySelectorAll('*')].filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('.remove, :disabled, .is-waiting')
       && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())).map((el) => {
       const range = document.createRange();

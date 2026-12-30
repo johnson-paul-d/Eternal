@@ -27,8 +27,11 @@
 .page-head { display: flex; align-items: center; gap: 10px; }
 .page-head h1 { flex: 1; font-size: 32px; }
 .page-note { color: var(--muted); }
-.quiz-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 26px; }
-.quiz-card { display: grid; grid-template-rows: auto 1fr auto; border-radius: 16px; border: 1px solid var(--line-soft); background: #fff; box-shadow: 0 1px 2px rgb(16 17 20 / .05); transition: box-shadow .25s, transform .25s; }
+.page-alert { display: flex; align-items: center; gap: 16px; padding: 14px 16px 14px 20px; border: 1px solid var(--danger); border-radius: 12px; background: #fff; }
+.page-alert[hidden] { display: none; }
+.page-alert p { flex: 1; color: var(--danger); font-weight: 600; }
+.quiz-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 384px), 1fr)); gap: 26px; }
+.quiz-card { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); border-radius: 16px; border: 1px solid var(--line-soft); background: #fff; box-shadow: 0 1px 2px rgb(16 17 20 / .05); transition: box-shadow .25s, transform .25s; }
 .quiz-card:hover { box-shadow: 0 22px 44px -20px rgb(16 17 20 / .3); transform: perspective(1200px) translateZ(10px); }
 .quiz-cover { display: block; padding: 0; margin: 8px 8px 0; border-radius: 10px; overflow: hidden; --thumb: 1; }
 .quiz-info { padding: 16px 18px 6px; }

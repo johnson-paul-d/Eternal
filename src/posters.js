@@ -2,6 +2,8 @@
 // is a PDF, plus a small file with its details and a preview for the list.
 import { StorageProblem } from './github.js';
 
+/** Where posters are kept in the repository. */
+export const POSTER_FILES = { tag: 'saved-posters', title: 'Saved posters', about: 'Finished posters from the Photo Board. The app looks after these files. Keep this repository private.' };
 const MAX_POSTERS = 450; // GitHub takes 1000 files, and each poster needs two.
 const FILE = /^([0-9a-f]{16})\.([0-9a-z]+)\.(pdf|json)$/; // poster . version . kind
 const TRIES = 3;

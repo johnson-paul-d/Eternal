@@ -6,7 +6,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { BOARD_LIMITS, Board, checkDetails } from './board.js';
 import { StorageProblem, openRepository } from './github.js';
-import { PosterShelf, isPosterId } from './posters.js';
+import { POSTER_FILES, PosterShelf, isPosterId } from './posters.js';
 
 const PAGES = fileURLToPath(new URL('../public/board', import.meta.url));
 const CUTOUT = fileURLToPath(new URL('.', import.meta.resolve('@mediapipe/selfie_segmentation')));
@@ -41,7 +41,7 @@ export function mountBoard(app, { hostPassword, clock, storage = null }) {
   const sessions = new Map(); // host token -> expiry
   const shelf = storage && new PosterShelf({
     retryMs: storage.retryMs,
-    files: openRepository(storage).attachments({ tag: 'saved-posters', title: 'Saved posters', about: 'Finished posters from the Photo Board. The app looks after these files. Keep this repository private.' }),
+    files: openRepository(storage).attachments(POSTER_FILES),
   });
   let wrongPasswords = [];
   const newKey = (size = 16) => randomBytes(size).toString('hex');

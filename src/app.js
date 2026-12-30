@@ -7,7 +7,9 @@ import { Server } from 'socket.io';
 import { LIMITS, checkQuiz, imagesIn, isImageData, mapImages } from '../public/js/quiz-format.js';
 import { mountBoard } from './board-server.js';
 import { Game } from './game.js';
-import { PictureStore } from './pictures.js';
+import { StorageProblem, openRepository } from './github.js';
+import { Library } from './library.js';
+import { PictureStore, isPictureLink, keyOf } from './pictures.js';
 import { prepareQuiz } from './prepare.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -15,6 +17,7 @@ const MAX_GAMES = 20;
 const IDLE_GAME_MS = 3 * 60 * 60 * 1000;
 const HOST_SESSION_MS = 24 * 60 * 60 * 1000;
 const MAX_BAD_PASSWORDS_PER_MINUTE = 60;
+const HOSTS = 'hosts'; // Everyone signed in as host, on any computer.
 
 export const systemClock = {
   now: () => performance.now(), // Unaffected by changes to the computer's clock.
@@ -30,6 +33,9 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
   const games = new Map(); // code -> Game
   const hostSessions = new Map(); // token -> expiry time
   const pictures = new PictureStore({ now: clock.now });
+  const library = storage && new Library({
+    ...storage, pictures, repository: openRepository(storage), onChange: (change) => io.to(HOSTS).emit('library', change),
+  });
   let badPasswords = [];
 
   const app = express();
@@ -47,9 +53,10 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
   app.get('/healthz', (req, res) => res.type('text').send('ok'));
   const photoBoard = mountBoard(app, { hostPassword, clock, storage });
   app.get(['/admin', '/host'], (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
-  app.get('/picture/:key', (req, res) => {
-    const picture = pictures.get(req.params.key);
-    if (!picture) { res.status(404).end(); return; }
+  app.get('/picture/:key', async (req, res) => {
+    let picture = pictures.get(req.params.key);
+    try { picture ??= await library?.picture(req.params.key); } catch { res.status(503).set('Cache-Control', 'no-store').end(); return; }
+    if (!picture) { res.status(404).set('Cache-Control', 'no-store').end(); return; }
     // The link belongs to these exact contents, so phones never need to ask again.
     res.writeHead(200, { 'Content-Type': picture.type, 'Content-Length': picture.data.length, 'Cache-Control': 'private, max-age=604800, immutable' });
     res.end(picture.data);
@@ -95,6 +102,8 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
     return { quiz: prepareQuiz({ ...quiz, questions }), images: questions.flatMap(imagesIn) };
   }
   const missing = { error: 'Some pictures did not arrive. Try again.', missingPictures: true };
+  /** Brings pictures that are only in the online storage into memory, so a game never has to wait for them. */
+  const bring = (images) => Promise.all(images.filter(isPictureLink).map((link) => library?.picture(keyOf(link)).catch(() => null)));
 
   /** Uses the host's own code if they set one and it is free. Otherwise makes a random one. */
   function pickCode(wanted) {
@@ -133,6 +142,7 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
         const result = await handler(payload && typeof payload === 'object' ? payload : {});
         respond({ ...result, ok: !result.error });
       } catch (error) {
+        if (error instanceof StorageProblem) { respond({ ok: false, error: error.message, storage: true }); return; }
         console.error(`Problem handling "${event}":`, error);
         respond({ ok: false, error: 'Something went wrong. Try again.' });
       }
@@ -158,18 +168,49 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
       const token = randomBytes(32).toString('hex');
       hostSessions.set(token, clock.now() + HOST_SESSION_MS);
       socket.data.hostToken = token;
+      socket.join(HOSTS);
       return { token, games: openGames() };
     });
 
     on('host:resume', ({ token }) => {
       if (typeof token !== 'string' || !(hostSessions.get(token) > clock.now())) return { error: 'Sign in again.' };
       socket.data.hostToken = token;
+      socket.join(HOSTS);
       return { games: openGames() };
     });
 
-    onHost('host:create', ({ quiz: rawQuiz }) => {
+    // Only this page signs out. A game on another screen carries on.
+    on('host:logout', () => {
+      socket.data.hostToken = null;
+      for (const room of socket.rooms) if (room === HOSTS || room.startsWith('host:')) socket.leave(room);
+      return {};
+    });
+
+    // Saved quizzes. Changes are passed on to every other page where a host is signed in.
+
+    onHost('host:library', async () => (library ? { quizzes: await library.list(), library: library.id } : { off: true }));
+    const onLibrary = (event, handler) => onHost(event, async (payload) => {
+      if (!library) return { error: 'Quizzes are not saved online here.', off: true };
+      const { change, stored, ...reply } = await handler(payload);
+      if (change) socket.to(HOSTS).emit('library', change);
+      await stored;
+      return reply;
+    });
+    onLibrary('host:keep', (payload) => library.save(payload));
+    onLibrary('host:forget', ({ id }) => library.remove(id));
+
+    /** Which of these pictures still have to be sent. */
+    onHost('host:missing', async ({ links }) => {
+      await library?.ready(); // Otherwise every stored picture would seem to be missing.
+      return { missing: (Array.isArray(links) ? links.slice(0, 1000) : []).filter((link) => !isPictureLink(link) || !(library ?? pictures).has(keyOf(link))) };
+    });
+
+    // Games
+
+    onHost('host:create', async ({ quiz: rawQuiz }) => {
       const { quiz, images, error: problem } = readyQuiz(rawQuiz);
       if (problem) return { error: problem };
+      await bring(images);
       if (games.size >= MAX_GAMES) return { error: 'Too many games are open. End one first.' };
       const { code, error } = pickCode(quiz.settings.code);
       if (error) return { error };
@@ -224,9 +265,11 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
       return {};
     });
 
-    onHostGame('host:again', (game, { phaseId, quiz: rawQuiz }) => {
+    onHostGame('host:again', async (game, { phaseId, quiz: rawQuiz }) => {
       const { quiz, images, error } = readyQuiz(rawQuiz);
       if (error) return { error };
+      await bring(images);
+      if (games.get(game.code) !== game) return { error: 'That game has ended.' };
       if (!pictures.claim(images, game)) return missing;
       return game.playAgain(phaseId, quiz);
     });
@@ -300,15 +343,18 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
     const now = clock.now();
     for (const game of games.values()) if (now - game.lastActivity > IDLE_GAME_MS) endGame(game);
     for (const [token, expires] of hostSessions) if (expires <= now) hostSessions.delete(token);
+    for (const socket of io.sockets.sockets.values()) if (!hostSessions.has(socket.data.hostToken)) socket.leave(HOSTS);
     pictures.sweep();
   }, 10 * 60 * 1000);
   sweeper.unref();
 
   async function close() {
     clearInterval(sweeper);
+    await library?.finish();
     for (const game of games.values()) game.dispose();
     await io.close();
   }
 
-  return { httpServer, io, games, pictures, close };
+  library?.start();
+  return { httpServer, io, games, pictures, library, close };
 }

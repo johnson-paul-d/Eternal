@@ -1,15 +1,18 @@
-// Quizzes live in this browser only. Export and import move them between browsers.
-// They are kept in the browser's database (IndexedDB), because pictures soon fill the 5 MB that
-// localStorage allows. Quizzes saved there by earlier versions are brought over automatically.
-import { checkQuiz, defaultSettings, defaultTheme } from './quiz-format.js';
+// The list of quizzes. This browser always keeps a copy, and online.js keeps the list the same on
+// every computer. The copy is in the browser's database (IndexedDB), because pictures soon fill the
+// 5 MB that localStorage allows. Quizzes saved there by earlier versions are brought over automatically.
+import { newId } from './merge.js';
+import { pictureFrom } from './picture-links.js';
+import { checkQuiz, defaultSettings, defaultTheme, imagesIn, mapImages } from './quiz-format.js';
 import { sampleQuiz } from './sample-quiz.js';
 import { storage } from './ui.js';
 
 const OLD_KEY = 'quiz.quizzes';
-const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 let database = null; // Stays null when the browser has no database to offer, for example in some private windows.
 let quizzes = [];
+let watcher = null; // online.js, which hears about every change
+export const watchQuizzes = (next) => { watcher = next; };
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -56,12 +59,12 @@ export async function loadQuizzes() {
   const moving = !Array.isArray(saved);
   if (moving) saved = storage.get(OLD_KEY);
   quizzes = Array.isArray(saved) ? saved : [{ id: newId(), ...structuredClone(sampleQuiz) }];
-  quizzes.forEach(upgrade);
-  if (moving) await saveQuizzes(); // The old copy is left alone, as a spare.
+  quizzes.forEach((quiz, i) => { upgrade(quiz).created ??= Date.now() - quizzes.length + i; }); // Keeps their order.
+  if (moving) await storeQuizzes(); // The old copy is left alone, as a spare.
 }
 
-/** Resolves to false if the browser refused to save, usually because it is full. */
-export async function saveQuizzes() {
+/** Writes the list to this browser. Resolves to false if it refused, usually because it is full. */
+export async function storeQuizzes() {
   if (!database) return storage.set(OLD_KEY, quizzes);
   try {
     await use('readwrite', (all) => all.put(quizzes, 'quizzes'));
@@ -73,26 +76,47 @@ export async function saveQuizzes() {
 
 export const listQuizzes = () => quizzes;
 export const getQuiz = (id) => quizzes.find((quiz) => quiz.id === id);
-export function addQuiz(data, afterId) {
-  const quiz = upgrade({ id: newId(), ...structuredClone(data) });
-  const at = afterId ? quizzes.findIndex(({ id }) => id === afterId) + 1 : quizzes.length;
-  quizzes.splice(at, 0, quiz);
-  saveQuizzes();
+/** Takes over a whole new list, after comparing it with the quizzes online. */
+export function replaceQuizzes(list) {
+  quizzes = list;
+  return storeQuizzes();
+}
+/** Call after changing a quiz. Resolves to false if this browser has no room for it. */
+export function keepQuiz(quiz) {
+  quiz.unsaved = true; // The newest version is not online yet.
+  watcher?.changed(quiz);
+  return storeQuizzes();
+}
+export function addQuiz(data, after) {
+  const quiz = upgrade({ id: newId(), created: after ? after.created + 1 : Date.now(), ...structuredClone(data) });
+  quizzes.splice(after ? quizzes.indexOf(after) + 1 : quizzes.length, 0, quiz);
+  keepQuiz(quiz);
   return quiz;
 }
 export function copyQuiz(id) {
-  const { title, questions, theme, settings } = getQuiz(id);
+  const original = getQuiz(id);
+  const { title, questions, theme, settings } = original;
   // Two open games cannot share a code, so the copy starts without one.
-  return addQuiz({ title: `${title} (copy)`.slice(0, 80), questions, theme, settings: { ...settings, code: '' } }, id);
+  return addQuiz({ title: `${title} (copy)`.slice(0, 80), questions, theme, settings: { ...settings, code: '' } }, original);
 }
 export function deleteQuiz(id) {
   quizzes = quizzes.filter((quiz) => quiz.id !== id);
-  saveQuizzes();
+  watcher?.deleted(id);
+  storeQuizzes();
 }
 
-export const exportText = (list) => JSON.stringify({
-  quizzes: list.map(({ title, questions, theme, settings }) => ({ title, questions, theme, settings })),
-}, null, 2);
+/** The contents of an export file. All pictures are inside, so the file is complete on its own. */
+export async function exportText(list) {
+  const links = [...new Set(list.flatMap(({ questions }) => questions.flatMap(imagesIn)))].filter((image) => image.startsWith('/picture/'));
+  let pictures;
+  try {
+    pictures = new Map(await Promise.all(links.map(async (link) => [link, await pictureFrom(link)])));
+  } catch { throw new Error('Some pictures could not be loaded, so nothing was exported. Try again in a moment.'); }
+  const inside = (question) => mapImages(question, (image) => (pictures.has(image) ? pictures.get(image) ?? '' : image));
+  return JSON.stringify({
+    quizzes: list.map(({ title, questions, theme, settings }) => ({ title, questions: questions.map(inside), theme, settings })),
+  }, null, 2);
+}
 
 /** Adds every quiz in an exported file. Throws an Error with a clear message if it is not usable. */
 export function importText(text) {

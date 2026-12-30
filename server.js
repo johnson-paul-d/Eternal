@@ -16,6 +16,7 @@ httpServer.on('error', (error) => {
 httpServer.listen(port, () => {
   console.log(`The quiz is running.\n  Players: http://localhost:${port}\n  Admin:   http://localhost:${port}/admin`);
   if (!hostPassword) console.warn('HOST_PASSWORD is not set, so nobody can sign in as host yet. See README.md.');
+  console.log(storage ? `Quizzes are saved online, in the GitHub repository "${storage.name}".` : 'Quizzes are saved in each browser only. To have them everywhere, set QUIZ_STORAGE_KEY. See README.md.');
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

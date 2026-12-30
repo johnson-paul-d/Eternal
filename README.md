@@ -9,7 +9,7 @@ A live quiz game for 30 to 40 colleagues. You run it from your laptop on a share
 
 **The day before**
 
-1. Open the admin page **on the laptop and in the browser you will present from**. Quizzes are saved in that browser only.
+1. Open the admin page on the laptop you will present from, and sign in. Your quizzes should be there, with "Quizzes are saved online" below them.
 2. Check your quiz. Fix anything marked "Not ready".
 3. Press **Export** and keep the file. It is your spare copy.
 4. Play one question with a phone on mobile data, to test the link and the sound.
@@ -51,7 +51,7 @@ Open **New quiz**, or **Edit** on one you have.
 - **Design:** pick one of five themes and your own accent colour. Phones and the big screen both follow it.
 - **Game:** choose a random code each time, or your own 6 digits so the code and QR code never change. Also set a welcome line, the reading time, the leaderboard and shuffling.
 
-Changes are saved as you make them. One quiz can hold a few hundred photos, and the page tells you if anything runs out of space.
+Changes are saved as you make them. Wait for **Saved online** at the top before you close the page. One quiz can hold a few hundred photos, and the page tells you if anything runs out of space.
 
 A code works from the moment you press **Generate code** until you end the game, the game sits unused for 3 hours, or the server restarts. If you want to send an invitation days ahead, set your own code and generate it again on the day.
 
@@ -62,6 +62,28 @@ A code works from the moment you press **Generate code** until you end the game,
 - **Edit:** click to select, click again to type. Drag to move, pull a corner to resize, and use the round handle to turn. The panel on the right changes fonts, colours, corners, order and more.
 - **Keys:** arrows move, Delete removes, Ctrl+D duplicates, and Ctrl+C and Ctrl+V copy between slides. Hold Alt while dragging to stop things lining up by themselves.
 - **With answers**, it is a normal scored question. **Without answers**, it is an information slide, such as a welcome or a break. It waits until you press **Next**, and does not count as a question.
+
+## Your quizzes on every computer
+
+Quizzes are saved in a private GitHub repository of yours, so they are there wherever you sign in. This is free and needs setting up once.
+
+1. **Make the repository.** Open [this page](https://github.com/new?name=eternal-quizzes&visibility=private&description=Quizzes+saved+by+the+quiz+app), check that **Private** is chosen, and press **Create repository**. The name has to be `eternal-quizzes`.
+2. **Make a key.** Open [this page](https://github.com/settings/personal-access-tokens/new?name=Quiz+storage&description=Lets+the+quiz+app+save+quizzes&expires_in=none&contents=write). Under **Repository access**, choose **Only select repositories** and pick `eternal-quizzes`. Press **Generate token** and copy it.
+3. **Give the key to Render.** Open your service, choose **Environment**, then **Add variable**. The key is called `QUIZ_STORAGE_KEY`, and its value is what you copied. Choose **Save and deploy**.
+4. Sign in on the computer that has your quizzes. They go online by themselves.
+
+Treat the key like a password. To try it from your laptop, put it into the file `.env` and run `npm.cmd run check-storage`.
+
+**Good to know about it**
+
+- Everyone who knows the host password sees, changes and deletes the same quizzes.
+- Your browser keeps a copy too. If the connection or GitHub fails, keep working: the page says so, and saves everything online once it can.
+- If two people change the same quiz at the same time, both versions are kept. One gets "(my version)" in its name.
+- Signing out removes the quizzes from that browser, so nobody can read the answers there later.
+- Deleted something by mistake? Every version is still in the repository, under **Commits**. That also means deleted photos stay there until you delete the repository.
+- Keep the repository private. The app refuses to use a public one, because the files contain the right answers.
+
+Without a key everything still works, but each browser keeps its own quizzes. Use **Export** and **Import** to move them.
 
 ## Photo Board
 
@@ -106,7 +128,6 @@ The lettering uses free fonts (Protest Revolution, Permanent Marker, Caveat Brus
 - **Do not deploy changes on game day.** A restart ends any game in progress. Render can also restart free apps at any time. This is rare, but keep the backup ready.
 - The free plan sleeps after 15 minutes without visitors. It allows 750 hours a month, which is more than one app can use.
 - Keep it free: do not add a payment card to Render. Without a card, Render pauses the app instead of charging you if you pass a limit.
-- Each web address has its own saved quizzes. Use **Export** and **Import** to move them.
 
 ## Host password
 
@@ -122,11 +143,11 @@ Use a long password that you do not use anywhere else.
 You need Node.js (already installed on the laptop this was built on). Set this up before game day.
 
 1. Install cloudflared once: `winget install --id Cloudflare.cloudflared`, then open a new terminal.
-2. In this folder, run `npm.cmd install` once, and create your `.env` file (see above).
+2. In this folder, run `npm.cmd install` once, and create your `.env` file (see above). With your `QUIZ_STORAGE_KEY` in it, this copy shows the same quizzes.
 3. Start the app: `npm.cmd start`
 4. In a second terminal: `cloudflared tunnel --url http://localhost:3000`
 5. It prints an address ending in `trycloudflare.com`. **Open that address with `/admin` on the end, not localhost**, so the QR code works for everyone.
-6. Import your quiz file. The address is new each time, so saved quizzes do not carry over.
+6. Sign in. Without a storage key, import your quiz file: the address is new each time, so quizzes saved in the browser do not carry over.
 
 Keep both terminals open while you play.
 
@@ -146,7 +167,8 @@ On Windows, type `npm.cmd`. Plain `npm` is often blocked in PowerShell. On a Mac
 
 | Command | What it does |
 | --- | --- |
-| `npm.cmd test` | Tests scoring, ties, names, late joins, reconnects, and that answers never leak early |
+| `npm.cmd test` | Tests scoring, ties, names, late joins, reconnects, saving online, and that answers never leak early |
+| `npm.cmd run check-storage` | Saves a test quiz and a test poster in your real GitHub repository, reads them back, and deletes them again |
 | `npm.cmd run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
 | `npm.cmd run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
 | `npm.cmd run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
@@ -164,5 +186,6 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 
 - `server.js`, `src/`: the game server. `src/game.js` holds the rules, `src/scoring.js` the points.
 - `public/`: the player and admin pages. `builder.js` is the quiz builder, `slide-editor.js` the custom slides, and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
-- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it. `src/posters.js` and `saved.js` keep finished posters, and `src/github.js` talks to GitHub.
+- `src/library.js`, `src/github.js`: quizzes saved online. In the browser, `quizzes.js` holds the list, `online.js` sends and fetches, and `merge.js` decides what happens when both sides changed.
+- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it. `src/posters.js` and `saved.js` keep finished posters.
 - `test/`, `scripts/`, `e2e/`: the checks above.

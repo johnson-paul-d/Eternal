@@ -62,7 +62,10 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     if (busy) return;
     busy = true;
     button.disabled = true;
-    const reply = await sendQuiz(ask, 'host:again', quiz, { code: state.code, phaseId: state.phaseId }, (done, total) => { button.textContent = `Sending photo ${Math.min(done + 1, total)} of ${total}`; });
+    const reply = await sendQuiz(ask, 'host:again', quiz, {
+      extra: { code: state.code, phaseId: state.phaseId },
+      onProgress(done, total) { button.textContent = `Sending photo ${Math.min(done + 1, total)} of ${total}`; },
+    });
     busy = false;
     button.disabled = false;
     button.textContent = 'Play again';
