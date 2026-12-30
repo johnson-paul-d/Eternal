@@ -55,22 +55,27 @@ A code works from the moment you press **Generate code** until you end the game,
 
 ## Photo Board
 
-A separate feature for farewells, birthdays and thank-yous. You add a photo of one person, colleagues write messages on their phones, and you download a designed PDF to give away. It has its own pages and codes, and does not affect the quiz.
+A separate feature for farewells, birthdays and thank-yous. You add a photo of one person, colleagues write messages on their phones, and you download a film-style poster with the photo and every message. It has its own pages and codes, and does not affect the quiz.
 
 - You open: `https://YOUR-APP.onrender.com/board/host`
 - Colleagues open: `https://YOUR-APP.onrender.com/board`
 
 1. Sign in with the same host password as the quiz.
-2. Enter the name and a headline, add a photo (JPG, PNG or WebP), and drag it to adjust the crop.
+2. Enter the name and a headline, add a photo (JPG, PNG or WebP), and drag it to adjust the crop. Keep the face in the upper two thirds.
 3. Press **Create board** and share your screen. Colleagues scan the QR code or type the code. Each person can write up to 5 messages of 200 characters.
 4. Point at a message and press **Remove** if you need to take it down. Press **Close to new messages** when time is up.
-5. Press **Generate PDF**, look through the pages, then press **Download PDF**. You can go back, collect more messages and generate again.
-6. Press **End board** when you have your PDF.
+5. Press **Generate poster**, look it over, then press **Download PDF**. You can go back, collect more messages and generate again.
+6. Press **End board** when you have your poster.
 
-**Download the PDF before you end the board.** The photo and messages are never saved on the server. They are deleted when you end the board, after 3 hours without activity, or if the server restarts.
+**Messages are anonymous.** Adding a name is optional. Without one, nobody can see who wrote a message, including you.
 
-- Generate the PDF on a Windows laptop for the intended typefaces. A Mac uses similar ones.
-- The words in the PDF cannot be selected or searched, because each page is saved as a high-quality picture.
+**Download the poster before you end the board.** The photo and messages are never saved on the server. They are deleted when you end the board, after 3 hours without activity, or if the server restarts.
+
+- The poster is one A3 page. It also prints well at A4 and A2. Choose "Fit to page" and borderless printing if your printer offers it.
+- It looks best with up to about 50 messages. More always fit, but the words get smaller. The app tells you when to print larger.
+- Use a sharp photo with some space around the head. The poster darkens the edges and the lower third.
+- Generate it on a Windows laptop with Microsoft Office for the intended typefaces. Other computers use similar ones.
+- The words in the PDF cannot be selected or searched, because they are saved as a high-quality picture.
 - Ask the person before using their photo, unless it is a surprise you are sure they will welcome.
 - A board holds up to 150 messages, and 5 boards can be open at once.
 
@@ -123,7 +128,7 @@ On Windows, type `npm.cmd`. Plain `npm` is often blocked in PowerShell. On a Mac
 | `npm.cmd run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
 | `npm.cmd run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
 | `npm.cmd run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
-| `npm.cmd run e2e:board` | Runs a whole Photo Board in a real browser with 40 people, and checks the PDF |
+| `npm.cmd run e2e:board` | Runs a whole Photo Board in a real browser with 40 people, and checks the poster |
 
 ## The 3D stage
 
@@ -137,5 +142,5 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 
 - `server.js`, `src/`: the game server. `src/game.js` holds the rules, `src/scoring.js` the points.
 - `public/`: the player and admin pages. `builder.js` is the quiz builder and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
-- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `layout.js` designs the PDF pages.
+- `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `poster.js` arranges the poster and `draw.js` grades the photo.
 - `test/`, `scripts/`, `e2e/`: the checks above.

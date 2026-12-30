@@ -1,7 +1,7 @@
 import { confirmBox, connectToBoard, h, loadPicture, logo, notice, plural, storage, useColours } from './common.js';
-import { drawPage, textMeasure, tonePhoto } from './draw.js';
-import { compose, PAGE } from './layout.js';
+import { drawScene, drawWords, textMeasure } from './draw.js';
 import { makePdf } from './pdf.js';
+import { composePoster, PAGE } from './poster.js';
 import { accentFrom, cropBox, exportCrop, openPhoto, PHOTO_SHAPE } from './photo.js';
 import { openWall } from './wall.js';
 
@@ -37,7 +37,7 @@ function showLogin() {
   const problem = h('p', { class: 'problem', role: 'alert' });
   const button = h('button', { class: 'solid' }, 'Sign in');
   app.className = 'login';
-  app.replaceChildren(logo(), h('h1', {}, 'Photo Board'), h('p', { class: 'lead' }, 'One portrait, everyone’s words, and a keepsake to give away.'),
+  app.replaceChildren(logo(), h('h1', {}, 'Photo Board'), h('p', { class: 'lead' }, 'One portrait, everyone’s words, and a film poster to give away.'),
     h('form', {
       async onsubmit(event) {
         event.preventDefault();
@@ -66,6 +66,7 @@ function showSetup() {
   const canvas = h('canvas', { width: 880, height: 880 / PHOTO_SHAPE, tabIndex: 0, role: 'img', 'aria-label': 'Photo crop. Drag to move it, or use the arrow keys.', hidden: true });
   const zoom = h('input', { type: 'range', id: 'zoom', min: '1', max: '3', step: '0.01', value: '1', oninput: () => { crop.zoom = Number(zoom.value); paint(); } });
   const tools = h('div', { class: 'crop-tools', hidden: true }, h('label', { htmlFor: 'zoom' }, 'Zoom'), zoom, h('label', { class: 'plain', htmlFor: 'photo' }, 'Change photo'));
+  const guide = h('p', { class: 'hint', hidden: true }, 'Drag to move. Keep the face in the upper two thirds: the poster fades to dark below it.');
   const empty = h('label', { class: 'drop', htmlFor: 'photo' }, h('strong', {}, 'Add a photo'), h('span', {}, 'Drop it here or click to choose. JPG, PNG or WebP.'));
   const frame = h('div', {
     class: 'frame',
@@ -80,7 +81,7 @@ function showSetup() {
     try { bitmap = await openPhoto(chosen); } catch (error) { problem.textContent = error.message; return; }
     Object.assign(crop, { zoom: 1, x: 0.5, y: 0.4 });
     zoom.value = '1';
-    canvas.hidden = false; tools.hidden = false; empty.hidden = true;
+    canvas.hidden = false; tools.hidden = false; guide.hidden = false; empty.hidden = true;
     paint();
   }
   function paint() {
@@ -147,18 +148,18 @@ function showSetup() {
       h('label', { htmlFor: 'name' }, 'Name'), name, h('label', { htmlFor: 'headline' }, 'Headline'), headline, problem, create,
       openBoards.length > 0 && h('section', { class: 'open-boards' }, h('h2', {}, 'Open boards'), openBoards.map((b) =>
         h('button', { type: 'button', class: 'open-board', onclick: () => enterBoard(b.code) }, h('strong', {}, b.name), h('span', {}, `${b.headline}. ${plural(b.messageCount, 'message')}.`))))),
-      h('div', { class: 'photo-side' }, frame, tools)));
+      h('div', { class: 'photo-side' }, frame, tools, guide)));
 }
 
 // ---- The board -----------------------------------------------------------------------------------
 
 const count = h('p', { class: 'count', role: 'status' });
 const lock = h('button', { class: 'plain', onclick: async () => { const reply = await ask('host:lock', { code: board.code, locked: !board.locked }); if (!reply.ok) notice(reply.error); } });
-const generate = h('button', { class: 'solid', onclick: () => showKeepsake() }, 'Generate PDF');
+const generate = h('button', { class: 'solid', onclick: () => showPoster() }, 'Generate poster');
 const end = h('button', {
   class: 'plain',
   onclick: async () => {
-    if (!(await confirmBox('End this board? The photo and every message will be deleted. Download the PDF first if you want to keep them.', 'End board'))) return;
+    if (!(await confirmBox('End this board? The photo and every message will be deleted. Download the poster first if you want to keep them.', 'End board'))) return;
     const reply = await ask('host:end', { code: board.code });
     if (!reply.ok) notice(reply.error);
   },
@@ -210,59 +211,51 @@ function leaveBoard() {
 // Keeps free hosting awake while a board waits for messages.
 setInterval(() => { if (board) fetch('/healthz').catch(() => {}); }, 5 * 60 * 1000);
 
-// ---- The PDF -------------------------------------------------------------------------------------
-
-async function asJpeg(picture, quality = 0.93) {
-  const canvas = picture instanceof HTMLCanvasElement ? picture : Object.assign(document.createElement('canvas'), { width: picture.naturalWidth, height: picture.naturalHeight });
-  if (canvas !== picture) canvas.getContext('2d').drawImage(picture, 0, 0);
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-  return { width: canvas.width, height: canvas.height, jpeg: new Uint8Array(await blob.arrayBuffer()) };
-}
+// ---- The poster -------------------------------------------------------------------------------------
 
 function fileName({ name, headline }) {
   const now = new Date();
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
-  return `${`${name} ${headline}`.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}-${day}.pdf`;
+  return `${`${name} ${headline}`.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}-poster-${day}.pdf`;
 }
 
-async function showKeepsake() {
-  const { name, headline, messages, photoUrl } = board; // A snapshot: later messages go in the next PDF.
-  const status = h('p', { class: 'count', role: 'status' }, 'Composing the pages');
-  const strip = h('div', { class: 'strip', tabIndex: 0, role: 'region', 'aria-label': 'PDF pages' });
+async function showPoster() {
+  const { name, headline, messages, photoUrl } = board; // A snapshot: later messages go in the next poster.
+  const status = h('p', { class: 'count', role: 'status' }, 'Composing the poster');
+  const place = h('div', { class: 'easel' });
   const save = h('a', { class: 'solid is-waiting', role: 'button', 'aria-disabled': 'true' }, 'Preparing');
   let url = null;
   let open = true;
   const box = h('dialog', { class: 'keepsake' },
-    h('header', { class: 'bar' }, h('button', { class: 'plain', onclick: () => box.close() }, 'Back to the board'), status, h('div', { class: 'actions' }, save)), strip);
+    h('header', { class: 'bar' }, h('button', { class: 'plain', onclick: () => box.close() }, 'Back to the board'), status, h('div', { class: 'actions' }, save)), place);
   box.addEventListener('close', () => { open = false; box.remove(); if (url) setTimeout(() => URL.revokeObjectURL(url), 60_000); });
   document.body.append(box);
   box.showModal();
   try {
-    const picture = await loadPicture(photoUrl);
-    const toned = tonePhoto(picture, colours);
+    const photo = await loadPicture(photoUrl);
     const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-    const { pages } = compose({ name, headline, date, messages, measure: textMeasure() });
-    window.lastKeepsake = { pages, messages }; // Lets the automated check confirm that nothing is missing.
-    for (const [i, page] of pages.entries()) {
-      const sheet = h('canvas', { class: 'sheet', role: 'img', 'aria-label': `Page ${i + 1} of ${pages.length}` });
-      await drawPage(sheet, page, { photo: { plain: picture, toned }, colours, dotsPerMm: Math.min(8, innerHeight * 0.74 / PAGE.height * (devicePixelRatio || 1)), ...PAGE });
-      strip.append(sheet);
-    }
-    const photo = { plain: await asJpeg(picture), toned: await asJpeg(toned, 0.9) };
-    const file = await makePdf({
-      pages, photo, colours, title: `${name}. ${headline}`,
-      onProgress: (done, total) => { status.textContent = `Preparing page ${done} of ${total} for print`; },
-    });
+    const poster = composePoster({ name, headline, date, messages, measure: textMeasure() });
+    window.lastPoster = { poster, messages }; // Lets the automated check confirm that nothing is missing.
+    const dotsPerMm = Math.min(7, innerHeight * 0.86 / PAGE.height * (devicePixelRatio || 1) * 1.25);
+    const sheet = drawScene({ photo, poster, colours, dotsPerMm });
+    await drawWords(sheet, poster, { colours, dotsPerMm, over: true });
+    sheet.className = 'sheet';
+    sheet.setAttribute('role', 'img');
+    sheet.setAttribute('aria-label', `Poster for ${name} with ${plural(messages.length, 'message')}`);
+    place.append(sheet);
+    const file = await makePdf({ poster, photo, colours, title: `${name}. ${headline}`, onProgress: (step) => { status.textContent = step; } });
     if (!open) return;
     url = URL.createObjectURL(file);
-    Object.assign(save, { href: url, download: fileName(board ?? { name, headline }), textContent: 'Download PDF' });
+    Object.assign(save, { href: url, download: fileName({ name, headline }), textContent: 'Download PDF' });
     save.classList.remove('is-waiting');
     save.removeAttribute('aria-disabled');
-    status.textContent = `${plural(pages.length, 'page')}, ${plural(messages.length, 'message')}, A4 landscape`;
+    status.textContent = poster.size < 7
+      ? `${plural(messages.length, 'message')} on one page. The words are small, so print it at A2 or larger.`
+      : `${plural(messages.length, 'message')} on one A3 page. It also prints well at A4 and A2.`;
     save.focus({ focusVisible: false });
   } catch (error) {
     console.error(error);
-    status.textContent = 'The PDF could not be made. Go back and try again.';
+    status.textContent = 'The poster could not be made. Go back and try again.';
     save.textContent = 'Not available';
   }
 }

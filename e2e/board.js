@@ -1,5 +1,5 @@
 // Runs a whole Photo Board in a real browser: one host at 1920x1080, two phones at 390x844, and 38
-// more colleagues posting at once. Checks every screen, then downloads and checks the PDF.
+// more colleagues posting at once. Checks every screen, then downloads and checks the poster.
 //   npm run e2e:board
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -105,6 +105,7 @@ try {
   await host.mouse.down();
   await host.mouse.move(frame.x + 230, frame.y + 190, { steps: 4 });
   await host.mouse.up();
+  await host.waitForTimeout(350);
   await shot(host, '03-host-photo-crop');
   await host.getByRole('button', { name: 'Create board' }).click();
   await host.locator('.wall .qr').waitFor();
@@ -129,10 +130,12 @@ try {
   await ana.getByLabel('Your words for Priya').fill('You made Mondays worth turning up fr.');
   await ana.reload(); // An unsent draft survives a refresh.
   assert.equal(await ana.getByLabel('Your words for Priya').inputValue(), 'You made Mondays worth turning up fr.');
-  await ana.getByLabel('Your name').fill('Ana Thomas');
+  // No name given: the message must stay anonymous on the phone, the wall and the poster.
   await ana.getByRole('button', { name: 'Send to the board' }).tap();
   await ana.getByText('Your message is on the board.').waitFor();
   await host.locator('.note').waitFor();
+  assert.equal(await host.locator('.note .author').isVisible(), false, 'no name on the wall');
+  await ana.locator('.yours .author', { hasText: 'Anonymous' }).waitFor();
   await ana.getByRole('button', { name: 'Edit' }).tap();
   await ana.getByLabel('Edit your message').fill('You made Mondays worth turning up for.');
   await ana.getByRole('button', { name: 'Save changes' }).tap();
@@ -171,7 +174,7 @@ try {
     return socket;
   }));
   const post = async (i, words) => {
-    const reply = await crowd[i % crowd.length].emitWithAck('person:post', { author: words[0], text: words[1], requestId: `${i}` });
+    const reply = await crowd[i % crowd.length].emitWithAck('person:post', { author: i % 4 === 1 ? words[0] : '', text: words[1], requestId: `${i}` });
     assert.equal(reply.ok, true, reply.error);
   };
   await Promise.all(WORDS.slice(0, 10).map((words, i) => post(i, words)));
@@ -184,33 +187,66 @@ try {
   await shot(host, '11-wall-40');
   assert.equal(await host.locator('.note').count(), 40, 'all 40 fit on one screen');
 
-  // Close to new messages, refresh the host, and make the PDF.
+  // Close to new messages, refresh the host, and make the poster.
   await host.getByRole('button', { name: 'Close to new messages' }).click();
   await ben.getByText('This board is closed to new messages.').waitFor();
   await shot(ben, '12-phone-closed');
   await host.reload();
   await host.getByText('40 messages').waitFor();
   await host.getByRole('button', { name: 'Reopen board' }).click();
-  await host.getByRole('button', { name: 'Generate PDF' }).click();
+  await host.getByRole('button', { name: 'Generate poster' }).click();
   const save = host.getByRole('button', { name: 'Download PDF' });
   await save.waitFor({ timeout: 40_000 });
-  await shot(host, '13-host-keepsake', { hides: true });
+  await host.waitForTimeout(1200);
+  await shot(host, '13-host-poster', { hides: true });
   const [download] = await Promise.all([host.waitForEvent('download'), save.click()]);
-  assert.match(download.suggestedFilename(), /^priya-raman-farewell-and-thank-you-\d{4}-\d\d-\d\d\.pdf$/);
+  assert.match(download.suggestedFilename(), /^priya-raman-farewell-and-thank-you-poster-\d{4}-\d\d-\d\d\.pdf$/);
   const pdf = await readFile(await download.path());
   assert.equal(pdf.toString('latin1', 0, 5), '%PDF-');
   const report = await host.evaluate(async () => {
     const { polish, unwrap } = await import('/board/text.js');
-    const { pages, messages } = window.lastKeepsake;
-    const set = pages.flatMap((page) => page.items.filter((item) => item.role === 'message'));
-    const names = pages.flatMap((page) => page.items.filter((item) => item.role === 'author'));
+    const { poster, messages } = window.lastPoster;
+    const set = poster.items.filter((item) => item.role === 'message');
+    const names = poster.items.filter((item) => item.role === 'author');
     return {
-      pages: pages.length, sent: messages.length, placed: set.length,
-      wrong: messages.filter((m) => set.filter((i) => i.id === m.id && unwrap(i.lines) === polish(m.text)).length !== 1 || names.filter((i) => i.id === m.id && unwrap(i.lines) === m.author).length !== 1).map((m) => m.text),
+      sent: messages.length, placed: set.length, signed: messages.filter((m) => m.author).length, names: names.length,
+      wrong: messages.filter((m) => set.filter((i) => i.id === m.id && unwrap(i.lines) === polish(m.text)).length !== 1
+        || names.filter((i) => i.id === m.id).map((i) => unwrap(i.lines)).join() !== m.author).map((m) => m.text),
     };
   });
-  assert.deepEqual([report.sent, report.placed, report.wrong], [40, 40, []], 'every message and author is in the PDF exactly once');
-  assert.equal((pdf.toString('latin1').match(/\/Type \/Page /g) ?? []).length, report.pages);
+  assert.deepEqual([report.sent, report.placed, report.wrong], [40, 40, []], 'every message is on the poster exactly once');
+  assert.equal(report.names, report.signed, 'only signed messages show a name');
+  assert.ok(report.signed > 5 && report.signed < 15);
+  const raw = pdf.toString('latin1');
+  assert.equal((raw.match(/\/Type \/Page /g) ?? []).length, 1, 'one page');
+  assert.match(raw, /\/MediaBox \[0 0 841\.89 1190\.551\]/, 'A3 portrait');
+  // The film grade must never lighten, darken or bleach anyone's skin. Tried on faces from very light to very dark.
+  const skin = await host.evaluate(async () => {
+    const { drawScene, textMeasure } = await import('/board/draw.js');
+    const { composePoster } = await import('/board/poster.js');
+    const { accentFrom } = await import('/board/photo.js');
+    const poster = composePoster({ name: 'Test', headline: 'Test', date: '', messages: [{ id: 'a', author: '', text: 'Hello there' }], measure: textMeasure() });
+    return ['#f1d3bd', '#d9a27e', '#b07850', '#8a5738', '#5f3a25', '#432718'].map((tone) => {
+      const photo = Object.assign(document.createElement('canvas'), { width: 800, height: 1000 });
+      const pen = photo.getContext('2d');
+      pen.fillStyle = '#5c7f86'; pen.fillRect(0, 0, 800, 1000);
+      pen.fillStyle = tone; pen.beginPath(); pen.ellipse(400, 400, 150, 200, 0, 0, 7); pen.fill();
+      const dotsPerMm = 2;
+      const scene = drawScene({ photo, poster, colours: accentFrom(photo), dotsPerMm });
+      const place = (x, y) => [(poster.photo.x + poster.photo.width * x) * dotsPerMm, (poster.photo.y + poster.photo.height * y) * dotsPerMm];
+      const average = (context, x, y) => { const { data } = context.getImageData(x - 12, y - 12, 24, 24); const sum = [0, 0, 0]; for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += data[i + c] / (data.length / 4); return sum; };
+      const before = average(pen, 400, 400);
+      const after = average(scene.getContext('2d'), ...place(0.5, 0.4));
+      const light = ([a, b, c]) => a * 0.299 + b * 0.587 + c * 0.114;
+      const rich = (v) => (Math.max(...v) - Math.min(...v)) / Math.max(...v);
+      return { tone, brightness: light(after) / light(before), colour: rich(after) / rich(before) };
+    });
+  });
+  for (const { tone, brightness, colour } of skin) {
+    assert.ok(brightness > 0.92 && brightness < 1.08, `skin ${tone} keeps its brightness (${brightness.toFixed(2)})`);
+    assert.ok(colour > 0.88 && colour < 1.12, `skin ${tone} keeps its colour (${colour.toFixed(2)})`);
+  }
+  if (process.env.SHOW) console.log(skin.map((s) => `${s.tone} brightness ${s.brightness.toFixed(2)} colour ${s.colour.toFixed(2)}`).join('\n'));
   await host.getByRole('button', { name: 'Back to the board' }).click();
 
   // 60 messages still fit on one screen. More than that turn over like pages.
@@ -238,5 +274,5 @@ try {
 await browser.close();
 await server.close();
 if (problems.length) { console.error(`FAILED\n- ${[...new Set(problems)].slice(0, 40).join('\n- ')}`); process.exit(1); }
-console.log('PASSED: full Photo Board, every screen checked and the PDF verified. Screenshots are in e2e/screenshots-board.');
+console.log('PASSED: full Photo Board, every screen checked and the poster verified. Screenshots are in e2e/screenshots-board.');
 process.exit(0);

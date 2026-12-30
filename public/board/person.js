@@ -68,14 +68,15 @@ function showBoard() {
   const photo = h('img', { class: 'portrait', src: state.photoUrl, alt: `Photo of ${state.name}` });
   loadPicture(state.photoUrl).then((picture) => useColours(accentFrom(picture))).catch(() => {});
   const text = h('textarea', { id: 'text', rows: 4, value: draft.text, oninput: changed, enterKeyHint: 'enter' });
-  const author = h('input', { id: 'author', value: draft.author, autocomplete: 'name', maxLength: 60, oninput: changed });
+  const author = h('input', { id: 'author', value: draft.author, autocomplete: 'off', maxLength: 60, placeholder: 'Anonymous', oninput: changed });
   const left = h('span', { class: 'left', 'aria-live': 'polite' });
   const problem = h('p', { class: 'problem', role: 'alert' });
   const send = h('button', { class: 'solid' });
   const cancel = h('button', { type: 'button', class: 'plain', onclick: () => { stopEditing(); paint(); } }, 'Cancel');
   const textLabel = h('label', { htmlFor: 'text' });
   const form = h('form', { noValidate: true, onsubmit: submit },
-    h('div', { class: 'label-row' }, textLabel, left), text, h('label', { htmlFor: 'author' }, 'Your name'), author, problem, h('div', { class: 'send-row' }, send, cancel));
+    h('div', { class: 'label-row' }, textLabel, left), text, h('label', { htmlFor: 'author' }, 'Your name (optional)'), author,
+    h('p', { class: 'hint' }, 'Leave this empty to stay anonymous. Not even the host can see who wrote it.'), problem, h('div', { class: 'send-row' }, send, cancel));
   const status = h('p', { class: 'status', role: 'status' });
   const list = h('section', { class: 'yours' });
 
@@ -98,7 +99,6 @@ function showBoard() {
     problem.textContent = '';
     if (!text.value.trim()) { problem.textContent = 'Write a message first.'; text.focus(); return; }
     if (lengthOf(text.value) > LIMIT) { problem.textContent = `Keep your message to ${LIMIT} characters.`; text.focus(); return; }
-    if (!author.value.trim()) { problem.textContent = 'Enter your name.'; author.focus(); return; }
     send.disabled = true;
     const words = { text: text.value, author: author.value };
     const reply = draft.editing ? await ask('person:edit', { id: draft.editing, ...words }) : await ask('person:post', { requestId, ...words });
@@ -125,7 +125,7 @@ function showBoard() {
     send.textContent = draft.editing ? 'Save changes' : 'Send to the board';
     cancel.hidden = !draft.editing;
     list.replaceChildren(...(yours.length ? [h('h2', {}, 'Your messages'), ...yours.map((m) => h('article', {},
-      h('p', { class: 'words' }, m.text), h('p', { class: 'author' }, m.author),
+      h('p', { class: 'words' }, m.text), h('p', { class: 'author' }, m.author || 'Anonymous'),
       !locked && h('div', { class: 'edit-row' },
         h('button', { class: 'link', onclick: () => { draft.editing = m.id; text.value = m.text; author.value = m.author; changed(); paint(); text.focus(); } }, 'Edit'),
         h('button', {

@@ -1,27 +1,49 @@
 /** Draws a stand-in portrait inside a web page, so the checks need no photo of a real person. Returns base64. */
 export async function drawPortrait() {
-  const c = Object.assign(document.createElement('canvas'), { width: 1800, height: 2000 });
+  const [W, H] = [1800, 2000];
+  const layer = () => Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const c = layer();
   const x = c.getContext('2d');
-  const shade = (from, to, stops) => { const g = x.createLinearGradient(...from, ...to); stops.forEach(([at, colour]) => g.addColorStop(at, colour)); return g; };
-  const oval = (cx, cy, rx, ry, fill, turn = 0) => { x.fillStyle = fill; x.beginPath(); x.ellipse(cx, cy, rx, ry, turn, 0, 7); x.fill(); };
-  x.fillStyle = shade([0, 0], [1800, 2000], [[0, '#23484a'], [0.45, '#3d6f6d'], [1, '#132a2e']]);
-  x.fillRect(0, 0, 1800, 2000);
-  x.translate(100, 0);
-  x.filter = 'blur(60px)';
-  for (const [cx, cy, r, fill] of [[1250, 420, 230, '#e8b77a66'], [1420, 900, 160, '#f1cf9a44'], [250, 300, 190, '#7fb5ae55'], [180, 1100, 240, '#0c1d2088'], [1050, 200, 120, '#ffe6c455']]) oval(cx, cy, r, r, fill);
-  x.filter = 'blur(3px)';
-  x.fillStyle = shade([300, 1300], [1300, 2000], [[0, '#1b1e26'], [0.6, '#2b303c'], [1, '#14161c']]);
-  x.beginPath(); x.moveTo(150, 2000); x.bezierCurveTo(190, 1580, 420, 1470, 640, 1400); x.lineTo(960, 1400); x.bezierCurveTo(1190, 1470, 1420, 1570, 1470, 2000); x.fill();
-  x.fillStyle = '#e9e4da'; x.beginPath(); x.moveTo(655, 1405); x.lineTo(800, 1690); x.lineTo(945, 1405); x.fill();
-  x.fillStyle = shade([600, 1100], [1000, 1500], [[0, '#a06d50'], [1, '#7c4f39']]);
-  x.beginPath(); x.moveTo(665, 1180); x.lineTo(660, 1420); x.quadraticCurveTo(800, 1560, 940, 1420); x.lineTo(935, 1180); x.fill();
-  oval(800, 800, 345, 420, '#17110f'); oval(800, 1010, 365, 330, '#17110f');
-  oval(800, 930, 232, 318, shade([560, 700], [1050, 1200], [[0, '#d9a27e'], [0.55, '#c0845f'], [1, '#8f5b41']]));
-  x.fillStyle = '#17110f'; x.beginPath(); x.moveTo(560, 900); x.bezierCurveTo(560, 560, 1050, 520, 1045, 900); x.bezierCurveTo(960, 720, 760, 700, 700, 720); x.bezierCurveTo(620, 760, 590, 820, 560, 900); x.fill();
-  x.filter = 'blur(5px)';
-  for (const eye of [705, 895]) { oval(eye, 925, 34, 13, '#2a1712'); x.fillRect(eye - 46, 872, 92, 9); }
-  x.strokeStyle = '#7a4532'; x.lineWidth = 9; x.beginPath(); x.arc(800, 1035, 78, 0.35, Math.PI - 0.35); x.stroke();
-  x.filter = 'blur(70px)'; oval(960, 860, 110, 280, '#ffdcb055', 0.2);
+  // Evening city lights, far out of focus.
+  const sky = x.createLinearGradient(0, 0, W, H);
+  [[0, '#1c3a40'], [0.45, '#3b6a6b'], [0.75, '#7a7a62'], [1, '#22343a']].forEach(([at, colour]) => sky.addColorStop(at, colour));
+  x.fillStyle = sky; x.fillRect(0, 0, W, H);
+  x.filter = 'blur(26px)';
+  let seed = 9;
+  const random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 46; i++) {
+    const r = 30 + random() * 95;
+    x.fillStyle = ['#ffcf8a', '#ffe3b5', '#f2a65e', '#9fd6cf', '#d8f0ea'][Math.floor(random() * 5)] + ['30', '48', '66', '80'][Math.floor(random() * 4)];
+    x.beginPath(); x.arc(random() * W, 250 + random() * 1300, r, 0, 7); x.fill();
+  }
+  x.filter = 'none';
+
+  // A person in profile, looking towards the light.
+  const figure = new Path2D('M1010 505 C1130 500 1215 575 1238 690 C1246 735 1240 760 1243 790 C1250 832 1292 872 1312 905 C1320 922 1306 934 1284 938 C1276 948 1284 962 1280 976 C1277 986 1268 990 1270 1000 C1276 1016 1272 1030 1260 1040 C1262 1084 1240 1112 1196 1114 C1150 1116 1112 1112 1086 1128 C1068 1180 1076 1236 1106 1290 C1170 1360 1330 1392 1440 1462 C1545 1530 1590 1700 1604 2000 L330 2000 C350 1720 410 1560 560 1470 C660 1410 746 1376 782 1300 C800 1256 796 1206 776 1160 C700 1110 668 1020 676 930 C640 900 612 850 622 790 C632 726 690 690 742 694 C770 580 880 508 1010 505 Z');
+  const body = layer(); const b = body.getContext('2d');
+  const tone = b.createLinearGradient(560, 700, 1330, 1000);
+  [[0, '#120d0c'], [0.42, '#2c1a14'], [0.66, '#8a5539'], [0.86, '#d39a72'], [1, '#ffd9b0']].forEach(([at, colour]) => tone.addColorStop(at, colour));
+  b.fillStyle = tone; b.fill(figure);
+  b.save(); b.clip(figure); b.filter = 'blur(16px)';
+  // Hair, tied back.
+  b.fillStyle = '#140d0b';
+  b.fill(new Path2D('M1040 480 C1150 500 1222 570 1232 668 C1180 640 1120 650 1090 720 C1070 790 1060 850 1010 900 C960 960 900 1010 830 1120 C740 1160 640 1040 640 930 C590 880 590 720 740 680 C780 560 900 470 1040 480 Z'));
+  // Jaw and cheek in shade, then a dark coat.
+  b.fillStyle = '#1b100cb0'; b.fill(new Path2D('M900 1010 C980 1060 1080 1100 1200 1116 L1100 1300 L760 1330 L790 1120 Z'));
+  b.filter = 'blur(7px)';
+  const coat = b.createLinearGradient(330, 1500, 1600, 1700);
+  [[0, '#0c1116'], [0.6, '#18222a'], [0.9, '#3d4f58'], [1, '#8aa0a2']].forEach(([at, colour]) => coat.addColorStop(at, colour));
+  b.fillStyle = coat; b.fill(new Path2D('M300 2010 C340 1700 420 1540 580 1462 C680 1412 760 1370 800 1330 C860 1420 1000 1450 1120 1330 C1190 1380 1340 1400 1450 1470 C1560 1540 1600 1720 1620 2010 Z'));
+  b.filter = 'blur(5px)'; b.fillStyle = '#1d0f0a';
+  b.beginPath(); b.ellipse(1196, 806, 30, 9, 0.12, 0, 7); b.fill(); b.fillRect(1150, 742, 84, 11); // closed eye and brow
+  b.fillStyle = '#8c4a3a'; b.beginPath(); b.ellipse(1262, 984, 26, 9, 0, 0, 7); b.fill();
+  b.restore();
+  // Light catching the edge.
+  b.save(); b.clip(figure); b.strokeStyle = '#ffe2bd'; b.lineWidth = 16; b.filter = 'blur(6px)'; b.globalAlpha = 0.85;
+  b.stroke(new Path2D('M1010 505 C1130 500 1215 575 1238 690 C1246 735 1240 760 1243 790 C1250 832 1292 872 1312 905 C1320 922 1306 934 1284 938 C1276 948 1284 962 1280 976 C1277 986 1268 990 1270 1000 C1276 1016 1272 1030 1260 1040 C1262 1084 1240 1112 1196 1114'));
+  b.globalAlpha = 0.5; b.stroke(new Path2D('M1106 1290 C1170 1360 1330 1392 1440 1462 C1545 1530 1590 1700 1604 2000'));
+  b.restore();
+  x.filter = 'blur(1.5px)'; x.translate(-120, -60); x.drawImage(body, 0, 60); x.drawImage(body, 0, 0);
   return c.toDataURL('image/jpeg', 0.92).split(',')[1];
 }
 

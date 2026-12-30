@@ -119,7 +119,8 @@ export class Board {
   }
 
   #check(author, text) {
-    const who = field(author, BOARD_LIMITS.author, 'Enter your name.', `Use ${BOARD_LIMITS.author} characters or fewer for your name.`);
+    // A name is optional. Without one, nobody can tell who wrote the message, the host included.
+    const who = tidy(author) ? field(author, BOARD_LIMITS.author, '', `Use ${BOARD_LIMITS.author} characters or fewer for your name.`) : { text: '' };
     if (who.error) return who;
     const words = field(text, BOARD_LIMITS.message, 'Write a message first.', `Keep your message to ${BOARD_LIMITS.message} characters.`);
     if (words.error) return words;

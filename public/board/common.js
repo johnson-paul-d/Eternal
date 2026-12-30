@@ -67,9 +67,7 @@ export function notice(message) {
   setTimeout(() => el.remove(), 5000);
 }
 
-export function useColours({ accent, deep, pale, tint }) {
-  for (const [name, value] of Object.entries({ accent, deep, pale, tint })) document.documentElement.style.setProperty(`--${name}`, value);
-}
+export const useColours = ({ accent }) => document.documentElement.style.setProperty('--accent', accent);
 export async function loadPicture(url) {
   const picture = new Image();
   picture.src = url;

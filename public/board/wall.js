@@ -40,8 +40,8 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
     const lines = wrap(polish(text), width, (part) => pen.measureText(part).width);
     const small = Math.max(size * 0.6, 12.5 * unit());
     pen.font = `600 ${small}px ${FACES.sans}`;
-    const names = wrap(author, width, (part) => pen.measureText(part).width);
-    const height = size * 0.75 + lines.length * size * 1.34 + small * 0.45 + names.length * small * 1.35;
+    const names = author ? wrap(author, width, (part) => pen.measureText(part).width) : [];
+    const height = size * 0.75 + lines.length * size * 1.34 + (names.length ? small * 0.45 + names.length * small * 1.35 : 0);
     return { lines, names, small, height };
   }
   const unit = () => Math.min(innerWidth / 1920, innerHeight / 1080);
@@ -126,7 +126,7 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
         notes.append(el);
         requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('is-new')));
       }
-      el.querySelector('.remove').setAttribute('aria-label', `Remove the message from ${message.author}`);
+      el.querySelector('.remove').setAttribute('aria-label', `Remove this message: ${message.text.slice(0, 60)}`);
       el.style.width = `${note.width}px`;
       el.style.setProperty('--size', `${note.size}px`);
       el.style.setProperty('--small', `${note.small}px`);
@@ -135,6 +135,7 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
       if (el.dataset.key !== key) {
         el.dataset.key = key;
         el.querySelector('.words').replaceChildren(...note.lines.map((line) => h('span', {}, line.hyphen ? `${line.text}-` : line.text)));
+        el.querySelector('.author').hidden = !message.author;
         el.querySelector('.author').replaceChildren(...note.names.map((line) => h('span', {}, line.text)));
       }
     }
@@ -145,7 +146,7 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
 
   async function ask(id) {
     const message = state.messages.find((m) => m.id === id);
-    if (message && await confirmBox(`Remove the message from ${message.author}?`, 'Remove')) onRemove(id);
+    if (message && await confirmBox(`Remove \u201c${message.text.length > 90 ? `${message.text.slice(0, 90)}\u2026` : message.text}\u201d from the board?`, 'Remove')) onRemove(id);
   }
 
   /** On a busy wall the type gets small, so one message at a time is shown large under the portrait. */
@@ -162,7 +163,7 @@ export function openWall({ root, state: first, joinUrl, qr, onRemove }) {
       lines = wrap(text, box.width, (part) => pen.measureText(part).width, { balance: true });
       if (lines.length * size * 1.24 + 30 * unit() <= box.height) break;
     }
-    const words = h('div', { class: 'spot is-new', style: { '--size': `${size}px` } }, h('p', {}, lines.map((line) => h('span', {}, line.hyphen ? `${line.text}-` : line.text))), h('footer', {}, message.author));
+    const words = h('div', { class: 'spot is-new', style: { '--size': `${size}px` } }, h('p', {}, lines.map((line) => h('span', {}, line.hyphen ? `${line.text}-` : line.text))), message.author && h('footer', {}, message.author));
     spotlight.replaceChildren(words);
     requestAnimationFrame(() => requestAnimationFrame(() => words.classList.remove('is-new')));
   }
