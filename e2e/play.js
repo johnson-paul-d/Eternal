@@ -47,7 +47,7 @@ const inspect = (page) => page.evaluate(() => {
   // Everything behind the "Connecting..." cover is blurred on purpose.
   // The same goes for anything behind an open dialog.
   const front = document.querySelector('#connecting:not([hidden])') ?? document.querySelector('dialog[open]') ?? document.body;
-  const leaves = [...front.querySelectorAll('*')].filter((el) => visible(el) && !el.closest('svg, [hidden], option, .confetti')
+  const leaves = [...front.querySelectorAll('*')].filter((el) => visible(el) && !el.closest('svg, [hidden], option, .confetti, .thumb, .rail, .inspector-body')
     && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()));
   const boxes = leaves.map((el) => {
     const range = document.createRange();
@@ -81,7 +81,7 @@ const inspect = (page) => page.evaluate(() => {
 
 /** Every piece of visible text, with its colour and place on screen. */
 const listText = (page) => page.evaluate(() => [...document.querySelectorAll('body *')]
-  .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('svg, option, .confetti, :disabled')
+  .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('svg, option, .confetti, .avatar, .drag-ghost, .thumb, :disabled')
     && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
   .map((el) => {
     const range = document.createRange();
@@ -96,7 +96,7 @@ const listText = (page) => page.evaluate(() => [...document.querySelectorAll('bo
     const scrolledAway = list && (top < list.top || top + height > list.bottom);
     const hidden = covered || scrolledAway || (middle?.closest('.notice') && !el.closest('.notice'));
     return { text: el.textContent.trim().slice(0, 40), left, top, width, height, colour: style.color, size: parseFloat(style.fontSize), hidden: Boolean(hidden) };
-  }).filter((t) => !t.hidden && t.width > 4));
+  }).filter((t) => !t.hidden && t.width > 4 && !/, 0\)$/.test(t.colour))); // Metallic numerals have no plain text colour.
 
 /** Measures real contrast from the screenshot, because glass and 3D lighting change what is behind the words. */
 const lab = await (await browser.newContext()).newPage();
@@ -161,6 +161,7 @@ const quizFile = {
 };
 const longQuiz = {
   title: 'Long text quiz',
+  theme: { preset: 'porcelain', accent: '' }, // Checks the light theme too.
   questions: [
     { text: `<b>Long one:</b> ${'this question is as long as the editor allows, to check that every word still fits on the big screen and on a small phone. '.repeat(2)}`.slice(0, 199) + '?', answers: [`${longText} A`, `${longText} B`, `${longText} C`, `${longText} D`].map((t) => t.slice(-80).trim()), correct: 2, timeLimit: 30, double: true, image: '' },
     { text: 'A second question, so there is a leaderboard.', answers: ['Yes', 'No'], correct: 0, timeLimit: 10, double: false, image: '' },
@@ -168,52 +169,174 @@ const longQuiz = {
 };
 
 async function signIn(page) {
-  await page.goto(`${url}/host`);
+  await page.goto(`${url}/admin`);
   await page.getByLabel('Host password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByText('Office general knowledge').waitFor();
+  await page.getByRole('heading', { name: 'Office general knowledge' }).waitFor();
 }
 const importFile = (page, name, data) => page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
 
-async function checkEditor() {
-  const host = await open('editor', { width: 1920, height: 1080 });
-  await host.goto(`${url}/host`);
+/** Drags with a real mouse, in small steps, the way a person would. */
+async function drag(page, from, to, { x = 0.5, y = 0.5 } = {}) {
+  const [a, b] = [await from.boundingBox(), await to.boundingBox()];
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * x, b.y + b.height * y, { steps: 14 });
+  await page.waitForTimeout(280); // Let the others finish sliding out of the way.
+  await page.mouse.move(b.x + b.width * x + 2, b.y + b.height * y + 1, { steps: 2 });
+}
+
+/** The builder: every kind of drag and drop, undo, themes, settings and the code panel. */
+async function checkBuilder() {
+  const host = await open('builder', { width: 1600, height: 900 });
+  await host.goto(`${url}/host`); // The old address still works.
   await host.getByLabel('Host password').fill('wrong');
   await host.getByRole('button', { name: 'Sign in' }).click();
   await host.getByText('That password is not right.').waitFor();
   await host.waitForTimeout(1000);
-  await shot(host, 'host-sign-in');
+  await shot(host, 'admin-sign-in');
   await signIn(host);
-  await host.waitForTimeout(1500); // Let the 3D mark finish leaving the stage.
-  await shot(host, 'host-quiz-list');
+  await shot(host, 'admin-quizzes');
 
-  // Editor: add by hand, bulk paste, reorder, and check it survives a refresh.
   await host.getByRole('button', { name: 'New quiz' }).click();
-  await host.getByLabel('Quiz title').fill('Made in the editor');
-  await host.getByRole('button', { name: 'Add question' }).click();
-  await host.getByLabel('Question 1 text').fill('What colour is a ripe banana?');
-  await host.getByLabel('Question 1 answer A', { exact: true }).fill('Blue');
-  await host.getByLabel('Question 1 answer B', { exact: true }).fill('Yellow');
-  await host.getByLabel('Answer B (moon) is right').check();
-  await host.getByLabel('Time limit').selectOption('60');
-  await host.getByLabel('Double points').check();
-  await host.locator('#bulk').fill('How many bits are in a byte? | 4 | *8 | 16 | 32\nThis line has no star | a | b');
-  await host.getByRole('button', { name: 'Add these questions' }).click();
+  await host.getByRole('button', { name: 'Generate code' }).click();
+  await host.getByText('Give the quiz a title.').waitFor();
+  await host.getByLabel('Quiz title').fill('Built by dragging');
+  await host.getByRole('button', { name: 'Paste a list' }).click();
+  await host.locator('#bulk').fill('One? | *a1 | b1 | c1 | d1\nTwo? | a2 | *b2\nThree? | a3 | b3 | *c3\nNo star here | a | b');
+  await host.getByRole('button', { name: 'Add questions' }).click();
   await host.getByText('Line 1: Put a star').waitFor();
-  await host.getByRole('button', { name: 'Move Question 2 up' }).click();
-  assert.equal(await host.getByLabel('Question 1 text').inputValue(), 'How many bits are in a byte?');
-  assert.equal(await host.getByLabel('Answer B (moon) is right').nth(1).isChecked(), true);
-  await host.waitForTimeout(400);
-  await shot(host, 'host-editor');
-  await host.screenshot({ path: `${SHOTS}host-editor-full.png`, fullPage: true });
-  await host.reload();
-  await host.getByText('Made in the editor').waitFor();
+  await shot(host, 'admin-paste-list');
+  await host.getByRole('button', { name: 'Cancel' }).click();
+  const order = () => host.locator('.rail-item .thumb p').allInnerTexts();
+  assert.deepEqual(await order(), ['One?', 'Two?', 'Three?'], 'the untouched blank question was replaced');
 
-  // Export, then import a quiz file.
-  const [exported] = await Promise.all([host.waitForEvent('download'), host.locator('li', { hasText: 'Made in the editor' }).getByRole('button', { name: 'Export' }).click()]);
-  assert.equal(exported.suggestedFilename(), 'made-in-the-editor.json');
+  // Reorder questions: with the mouse, then with the keyboard.
+  const cards = host.locator('.rail-item');
+  await drag(host, cards.nth(0), cards.nth(2), { y: 0.8 });
+  await host.screenshot({ path: `${SHOTS}admin-dragging-question.png` });
+  await host.mouse.up();
+  await host.waitForTimeout(300);
+  assert.deepEqual(await order(), ['Two?', 'Three?', 'One?']);
+  await host.getByRole('button', { name: 'Move question 3' }).focus();
+  await host.keyboard.press('ArrowUp');
+  assert.deepEqual(await order(), ['Two?', 'One?', 'Three?']);
+
+  // Drag a new block into the list, then undo and redo it.
+  await drag(host, host.getByRole('button', { name: 'True or false' }), cards.nth(1), { y: 0.1 });
+  await host.mouse.up();
+  await host.waitForTimeout(300);
+  assert.deepEqual(await order(), ['Two?', 'New question', 'One?', 'Three?']);
+  await host.keyboard.press('Control+z');
+  assert.deepEqual(await order(), ['Two?', 'One?', 'Three?']);
+  await host.keyboard.press('Control+y');
+  assert.deepEqual(await order(), ['Two?', 'New question', 'One?', 'Three?']);
+  await host.getByRole('button', { name: 'Edit question 2' }).click();
+  await host.getByRole('button', { name: 'Generate code' }).click();
+  await host.getByText('Question 2: Write the question.').waitFor();
+  await host.getByRole('button', { name: 'Delete', exact: true }).click();
+  assert.deepEqual(await order(), ['Two?', 'One?', 'Three?']);
+
+  // Escape puts things back.
+  await drag(host, cards.nth(0), cards.nth(2), { y: 0.8 });
+  await host.keyboard.press('Escape');
+  await host.mouse.up();
+  await host.waitForTimeout(250);
+  assert.deepEqual(await order(), ['Two?', 'One?', 'Three?']);
+
+  // Reorder answers. The right answer has to follow.
+  await host.getByRole('button', { name: 'Edit question 2' }).click();
+  const answers = () => host.locator('.tile-edit textarea').evaluateAll((fields) => fields.map((f) => f.value));
+  const right = () => host.locator('.tile-edit.is-right textarea').inputValue();
+  assert.equal(await right(), 'a1');
+  await drag(host, host.getByRole('button', { name: 'Move answer A', exact: true }), host.locator('.tile-edit').nth(3));
+  await host.screenshot({ path: `${SHOTS}admin-dragging-answer.png` });
+  await host.mouse.up();
+  await host.waitForTimeout(300);
+  assert.deepEqual(await answers(), ['b1', 'c1', 'd1', 'a1']);
+  assert.equal(await right(), 'a1');
+  await host.getByRole('button', { name: 'Remove answer A' }).click();
+  await host.getByRole('button', { name: 'Answer B (arch) is right' }).click();
+  assert.equal(await right(), 'd1');
+  await host.getByLabel('Question text').fill('Which mountains are these?');
+
+  // Drop a picture file on the question.
+  const files = await host.evaluateHandle(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 2400, height: 1500 });
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#9fc4dc'; pen.fillRect(0, 0, 2400, 1500);
+    pen.fillStyle = '#3b5d6e'; pen.beginPath(); pen.moveTo(0, 1500); pen.lineTo(800, 450); pen.lineTo(1300, 1100); pen.lineTo(1650, 700); pen.lineTo(2400, 1500); pen.fill();
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], 'mountains.png', { type: 'image/png' }));
+    return data;
+  });
+  for (const type of ['dragenter', 'dragover', 'drop']) await host.locator('.canvas').dispatchEvent(type, { dataTransfer: files });
+  await host.locator('.canvas-picture img').waitFor();
+  await host.getByRole('radio', { name: '30s' }).check();
+  await host.getByRole('radio', { name: 'Double' }).check();
+  await host.waitForTimeout(300);
+  await shot(host, 'admin-builder');
+
+  // Design and game options.
+  await host.getByRole('tab', { name: 'Design' }).click();
+  await host.getByRole('radio', { name: 'Midnight' }).check();
+  await host.getByLabel('Accent colour').fill('#e3bd63');
+  await host.waitForTimeout(200);
+  await shot(host, 'admin-design');
+  await host.getByRole('tab', { name: 'Game' }).click();
+  await host.getByRole('radio', { name: 'My own' }).check();
+  await host.getByLabel('Your own game code').fill('202700');
+  await host.getByLabel('Welcome line').fill('Welcome to the Eternal town hall');
+  await host.getByText('Shuffle answers').click();
+  await host.waitForTimeout(700);
+  await shot(host, 'admin-game-options');
+
+  // Everything survives a refresh.
+  await host.waitForTimeout(400);
+  await host.reload();
+  const card = host.locator('.quiz-card', { hasText: 'Built by dragging' });
+  const [exported] = await Promise.all([host.waitForEvent('download'), card.getByRole('button', { name: /^Export/ }).click()]);
+  assert.equal(exported.suggestedFilename(), 'built-by-dragging.json');
+  const chunks = [];
+  for await (const chunk of await exported.createReadStream()) chunks.push(chunk);
+  const [saved] = JSON.parse(Buffer.concat(chunks).toString('utf8')).quizzes;
+  assert.deepEqual(saved.theme, { preset: 'midnight', accent: '#e3bd63' });
+  assert.equal(saved.settings.code, '202700');
+  assert.equal(saved.settings.shuffleAnswers, true);
+  assert.deepEqual([saved.questions[1].timeLimit, saved.questions[1].double], [30, true]);
+  assert.match(saved.questions[1].image, /^data:image\/webp;base64,/);
+  assert.ok(saved.questions[1].image.length < 420_000, 'the photo was made smaller');
+
+  // The code panel.
+  await card.getByRole('button', { name: 'Generate code' }).click();
+  const panel = host.locator('.share-box');
+  const shown = async () => (await panel.locator('.share-code').innerText()).replace(/\s/g, '');
+  await panel.locator('.share-qr[src]').waitFor();
+  assert.equal(await shown(), '202700');
+  await host.waitForTimeout(400);
+  await shot(host, 'admin-code-ready');
+  await panel.getByRole('button', { name: 'New random code' }).click();
+  await host.waitForFunction(() => !document.querySelector('.share-code').innerText.replace(/\s/g, '').includes('202700'));
+  assert.match(await shown(), /^\d{6}$/);
+  await panel.getByLabel('Use your own code').fill('808 080');
+  await panel.getByRole('button', { name: 'Set code' }).click();
+  await host.waitForFunction(() => document.querySelector('.share-code').innerText.replace(/\s/g, '') === '808080');
+  const [guest] = joinCrowd('808080', 7, 7);
+  await panel.getByText('1 player joined so far').waitFor();
+  assert.equal(await panel.locator('.share-change').isVisible(), false, 'the code is fixed once someone has joined');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await host.getByRole('button', { name: /Live games/ }).click();
+  await host.getByText('808 080').waitFor();
+  await shot(host, 'admin-live-games');
+  await host.locator('.game-list li', { hasText: '808 080' }).getByRole('button', { name: 'Open big screen' }).click();
+  await host.getByText('Welcome to the Eternal town hall').waitFor();
+  await host.waitForTimeout(1500);
+  await shot(host, 'host-lobby-custom-theme');
+  await host.getByRole('button', { name: 'Admin', exact: true }).click();
+  await host.getByRole('heading', { name: 'Quizzes' }).waitFor();
   await importFile(host, 'bad.json', { nope: 1 });
   await host.getByText('That file is not a quiz export').waitFor();
+  guest.disconnect();
   await host.context().close();
 }
 
@@ -232,10 +355,16 @@ function joinCrowd(code, first, last) {
   });
 }
 
+async function openLobby(host, title) {
+  await host.locator('.quiz-card', { hasText: title }).getByRole('button', { name: 'Generate code' }).click();
+  await host.getByRole('button', { name: 'Open the lobby' }).click();
+  await host.locator('.phase-lobby .code').waitFor();
+}
+
 async function createGame(host, quiz) {
   await signIn(host);
   await importFile(host, 'quiz.json', { quizzes: [quiz] });
-  await host.locator('li', { hasText: quiz.title }).getByRole('button', { name: 'Create game' }).click();
+  await openLobby(host, quiz.title);
   return (await host.locator('.ticket .code').innerText()).replace(/\s/g, '');
 }
 
@@ -325,8 +454,7 @@ async function playGame() {
   await host.getByText('1 quiz imported').waitFor();
 
   // Lobby
-  await host.locator('li', { hasText: 'Friday team quiz' }).getByRole('button', { name: 'Create game' }).click();
-  await phase(host, '.phase-lobby .code');
+  await openLobby(host, 'Friday team quiz');
   await host.locator('.qr[src^="data:"]').waitFor();
   await host.waitForTimeout(1500);
   await shot(host, 'host-lobby-empty');
@@ -390,7 +518,7 @@ async function playGame() {
   await phase(host, '.phase-reveal .votes');
   await host.waitForTimeout(900);
   await shot(host, 'host-result');
-  await ana.getByText('Right!').waitFor();
+  await ana.getByText('Correct', { exact: true }).waitFor();
   await ana.waitForTimeout(900);
   await shot(ana, 'phone-right');
   await ben.getByText('Not this time').waitFor();
@@ -450,14 +578,17 @@ async function playGame() {
   assert.equal(await ben.locator('.name-tag').innerText(), NASTY, 'code in a nickname shows as plain text');
   await host.getByRole('button', { name: 'End game' }).click();
   await host.locator('dialog').getByRole('button', { name: 'End game' }).click();
-  await host.getByText('Your quizzes').waitFor();
+  await host.getByRole('heading', { name: 'Quizzes' }).waitFor();
   await ana.getByText('The host ended the game.').waitFor();
+  await ana.waitForTimeout(1200);
   await shot(ana, 'phone-game-ended');
   crowd.forEach((socket) => socket.disconnect());
 }
 
 try {
-  await Promise.all([playGame(), checkEditor(), checkLobby(), checkLongText(), checkSignalLoss()]);
+  const parts = { playGame, checkBuilder, checkLobby, checkLongText, checkSignalLoss };
+  // ONLY=checkBuilder runs a single part while working on it.
+  await Promise.all(Object.entries(parts).filter(([name]) => !process.env.ONLY || process.env.ONLY === name).map(([, run]) => run()));
   await Promise.all(measuring);
 } catch (error) {
   problems.push(error.stack);

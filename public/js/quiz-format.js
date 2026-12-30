@@ -1,7 +1,12 @@
 // Quiz rules shared by the server and the browser editor: limits, validation and bulk paste.
 
 export const TIME_LIMITS = [10, 20, 30, 60];
-export const LIMITS = { title: 80, question: 200, answer: 80, questions: 100, imageUrl: 1000 };
+export const READING_TIMES = [3, 4, 6, 8, 10];
+export const THEMES = ['onyx', 'porcelain', 'midnight', 'evergreen', 'bordeaux'];
+export const LIMITS = { title: 80, question: 200, answer: 80, questions: 100, welcome: 90, imageUrl: 1000, imageData: 700_000, allImages: 6_000_000 };
+
+export const defaultTheme = () => ({ preset: 'onyx', accent: '' }); // No accent means the theme's own.
+export const defaultSettings = () => ({ code: '', welcome: '', readingSeconds: 4, leaderboard: true, shuffleQuestions: false, shuffleAnswers: false });
 
 const text = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
@@ -40,12 +45,15 @@ export function checkQuestion(raw) {
   if (new Set(question.answers.map((a) => a.toLowerCase())).size !== question.answers.length) errors.push('Two answers are the same.');
   if (question.correct === -1) errors.push('Mark which answer is right.');
   if (!TIME_LIMITS.includes(question.timeLimit)) errors.push('Set the time limit to 10, 20, 30 or 60 seconds.');
-  if (question.image && !isImageUrl(question.image)) errors.push('The image address must start with https://');
+  if (question.image && !isImageUrl(question.image)) errors.push('Use a picture file, or an address that starts with https://');
 
   return { question, errors };
 }
 
+export const isImageData = (value) => /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value);
+
 function isImageUrl(value) {
+  if (value.startsWith('data:')) return value.length <= LIMITS.imageData && isImageData(value);
   if (value.length > LIMITS.imageUrl) return false;
   try {
     return new URL(value).protocol === 'https:';
@@ -54,14 +62,36 @@ function isImageUrl(value) {
   }
 }
 
+/** Fills in anything missing or unusable, so quizzes saved by older versions keep working. */
+function cleanTheme(raw) {
+  const theme = defaultTheme();
+  if (THEMES.includes(raw?.preset)) theme.preset = raw.preset;
+  if (/^#[0-9a-f]{6}$/i.test(raw?.accent)) theme.accent = raw.accent.toLowerCase();
+  return theme;
+}
+
+function cleanSettings(raw) {
+  const settings = defaultSettings();
+  if (typeof raw?.code === 'string') settings.code = raw.code.replace(/\s/g, '');
+  settings.welcome = text(raw?.welcome);
+  if (READING_TIMES.includes(Number(raw?.readingSeconds))) settings.readingSeconds = Number(raw.readingSeconds);
+  if (raw?.leaderboard === false) settings.leaderboard = false;
+  settings.shuffleQuestions = raw?.shuffleQuestions === true;
+  settings.shuffleAnswers = raw?.shuffleAnswers === true;
+  return settings;
+}
+
 /** Checks a whole quiz. Returns { quiz, errors }. */
 export function checkQuiz(raw) {
   const errors = [];
   const source = raw && typeof raw === 'object' ? raw : {};
-  const quiz = { title: text(source.title), questions: [] };
+  const quiz = { title: text(source.title), questions: [], theme: cleanTheme(source.theme), settings: cleanSettings(source.settings) };
 
   if (!quiz.title) errors.push('Give the quiz a title.');
   if (quiz.title.length > LIMITS.title) errors.push(`Shorten the title to ${LIMITS.title} characters.`);
+
+  if (quiz.settings.code && !/^\d{6}$/.test(quiz.settings.code)) errors.push('Your own game code must be exactly 6 digits.');
+  if (quiz.settings.welcome.length > LIMITS.welcome) errors.push(`Shorten the welcome line to ${LIMITS.welcome} characters.`);
 
   const questions = Array.isArray(source.questions) ? source.questions : [];
   if (questions.length === 0) errors.push('Add at least 1 question.');
@@ -74,6 +104,8 @@ export function checkQuiz(raw) {
     quiz.questions.push(checked.question);
     checked.errors.forEach((message) => errors.push(`Question ${index + 1}: ${message}`));
   });
+  const pictures = quiz.questions.reduce((sum, { image }) => sum + (image.startsWith('data:') ? image.length : 0), 0);
+  if (pictures > LIMITS.allImages) errors.push('The pictures add up to too much. Remove a few, or use web addresses for some.');
   return { quiz, errors };
 }
 

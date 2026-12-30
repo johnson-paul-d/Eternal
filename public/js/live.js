@@ -3,7 +3,7 @@ import { confetti } from './confetti.js';
 import { download, resultsCsv } from './results.js';
 import { sound } from './sound.js';
 import { stage as studio } from './stage3d.js';
-import { TICK, confirmBox, h, icon, logo, markSlot, notice, number, ordinal, plural, shape, sizeClass } from './ui.js';
+import { applyTheme, confirmBox, glyph, h, logo, markSlot, notice, number, openBox, ordinal, plural, shape, sizeClass } from './ui.js';
 
 const PODIUM_AT = { 3: 800, 2: 2800, 1: 5600 };
 const FULL_RANKING_AT = 12_000;
@@ -28,9 +28,10 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
   const lockButton = h('button', { class: 'tool', onclick: () => control(state.locked ? 'unlock' : 'lock') });
   const muteButton = h('button', { class: 'tool', onclick: () => { sound.setMuted(!sound.muted); paintMute(); } });
   const endButton = h('button', { class: 'tool', onclick: endGame }, 'End game');
+  const adminButton = h('button', { class: 'tool', title: 'Leave the big screen. The game stays open.', onclick: () => close() }, 'Admin');
   const mainButton = h('button', { class: 'button main-action' });
   const stage = h('section', { class: 'stage' });
-  root.replaceChildren(h('header', { class: 'top-bar glass' }, logo(), joinHint, h('div', { class: 'tools' }, playersButton, lockButton, muteButton, endButton), mainButton), stage);
+  root.replaceChildren(h('header', { class: 'top-bar' }, logo(), joinHint, h('div', { class: 'tools' }, playersButton, lockButton, muteButton, adminButton, endButton), mainButton), stage);
 
   function paintMute() {
     muteButton.textContent = sound.muted ? 'Sound off' : 'Sound on';
@@ -69,15 +70,12 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
   }
 
   function showPlayers() {
-    const box = h('dialog', { class: 'box players-box' },
+    const box = openBox('players-box',
       h('h2', {}, plural(state.players.length, 'player')),
       h('ul', {}, state.players.map((player) => h('li', {},
         h('span', {}, player.name, !player.connected && h('small', {}, ' (reconnecting)')),
         h('button', { class: 'link', onclick: () => { box.close(); removePlayer(player); } }, 'Remove')))),
       h('div', { class: 'row' }, h('button', { class: 'button', onclick: () => box.close() }, 'Close')));
-    box.addEventListener('close', () => box.remove());
-    document.body.append(box);
-    box.showModal();
   }
 
   // ---- Scenes ----
@@ -90,22 +88,19 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     const count = h('h2', {});
     const names = h('ul', { class: 'names' });
     const slot = markSlot();
-    const crowd = h('div', { class: 'crowd' }, slot, h('p', { class: 'quiz-title' }, state.title), count, names);
+    const crowd = h('div', { class: 'crowd' }, slot, h('p', { class: 'quiz-title' }, state.welcome || state.title), count, names);
     const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
     stage.replaceChildren(
       h('div', { class: 'ticket glass' },
-        h('p', {}, 'Go to'),
+        h('p', {}, 'Join at'),
         h('p', { class: `address ${sizeClass(location.host, 18, 30)}` }, location.host),
-        h('p', {}, 'Enter this code'),
-        h('p', { class: 'code', 'aria-label': state.code }, [...state.code].map((digit, i) => h('span', { style: { '--i': i } }, digit))),
-        qr,
-        h('p', {}, 'or scan to join'),
-        isLocal && h('p', { class: 'warning' }, 'Other phones cannot open this address. See "Backup" in README.md.')),
-      crowd);
+        h('p', {}, 'Game code'),
+        h('p', { class: 'code', 'aria-label': state.code }, [...state.code].map((digit) => h('span', {}, digit))),
+        qr),
+      crowd, ...(isLocal ? [h('p', { class: 'warning' }, 'Phones cannot open a localhost address. See "Backup" in README.md.')] : []));
     studio.mood('show', slot);
     setMain('Start', () => control('start'));
     const shown = new Map();
-    let colourCount = 0;
     return () => {
       count.textContent = state.players.length ? plural(state.players.length, 'player') : 'Waiting for players';
       mainButton.disabled = state.players.length === 0;
@@ -114,7 +109,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
       for (const [id, el] of shown) if (!present.has(id)) { el.remove(); shown.delete(id); }
       for (const player of state.players) {
         if (!shown.has(player.id)) {
-          const chip = h('li', { class: `colour-${colourCount++ % 4}` }, h('button', { title: `Remove ${player.name}`, onclick: () => removePlayer(player) }, player.name));
+          const chip = h('li', {}, h('button', { title: `Remove ${player.name}`, onclick: () => removePlayer(player) }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, [...player.name][0].toUpperCase()), player.name));
           shown.set(player.id, chip);
           names.append(chip);
         }
@@ -127,13 +122,13 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     h('h1', { class: `question ${sizeClass(state.question.text, medium, long)}` }, state.question.text);
   const questionMeta = (extra = null) => h('p', { class: 'meta' },
     h('span', {}, `Question ${state.questionNumber} of ${state.questionCount}`),
-    state.question.double && h('span', { class: 'double slab' }, 'Double points'),
+    state.question.double && h('span', { class: 'double' }, 'Double points'),
     extra);
 
   function intro() {
     sound.question();
     const fill = h('div', { class: 'fill' });
-    fill.animate([{ transform: `scaleX(${state.elapsedMs / 4000})` }, { transform: 'scaleX(1)' }], { duration: state.remainingMs, fill: 'forwards' });
+    fill.animate([{ transform: `scaleX(${state.elapsedMs / (state.elapsedMs + state.remainingMs)})` }, { transform: 'scaleX(1)' }], { duration: state.remainingMs, fill: 'forwards' });
     studio.mood('show');
     stage.replaceChildren(h('div', { class: 'board-card glass' }, questionMeta(), questionTitle(), h('div', { class: 'time-bar' }, fill)));
     setMain(null);
@@ -141,24 +136,24 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
 
   const answerTiles = (right = null) => h('ol', { class: 'answers' }, state.question.answers.map((answer, index) =>
     h('li', { class: `slab colour-${index} ${sizeClass(answer, 26, 52)} ${right === null ? '' : right === index ? 'is-right' : 'is-wrong'}`, style: { '--i': index } },
-      shape(index), h('span', {}, answer), right === index && icon(TICK, 'tick'))));
+      shape(index), h('span', {}, answer), right === index && glyph('check', 'tick'))));
 
   function answering() {
     sound.answersOpen();
     const endsAt = performance.now() + state.remainingMs;
     const totalMs = state.question.timeLimit * 1000;
     const seconds = h('strong', {});
-    const clock = h('div', { class: 'clock', role: 'timer' }, seconds);
+    const clock = h('div', { class: 'dial clock', role: 'timer' }, seconds, h('span', {}, 'seconds'));
     const answered = h('strong', {});
     const answeredLabel = h('span', {});
-    const bulbs = h('div', { class: 'bulbs', 'aria-hidden': 'true' });
+    const dial = h('div', { class: 'dial answered' }, answered, answeredLabel);
     studio.mood('calm');
     const image = state.question.image
       ? h('img', { class: 'picture', src: state.question.image, alt: '', referrerPolicy: 'no-referrer', onerror: () => { image.remove(); stage.classList.remove('has-picture'); } })
       : null;
     stage.classList.toggle('has-picture', Boolean(image));
     stage.replaceChildren(questionMeta(),
-      h('div', { class: 'middle' }, clock, h('div', { class: 'centre glass' }, questionTitle(), image), h('div', { class: 'answered' }, answered, answeredLabel, bulbs)),
+      h('div', { class: 'middle' }, clock, h('div', { class: 'centre glass' }, questionTitle(), image), dial),
       answerTiles());
     setMain('Skip', () => control('skip'));
     let last = null;
@@ -177,13 +172,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
       answered.textContent = state.answeredCount;
       const total = Math.max(state.connectedCount, state.answeredCount);
       answeredLabel.textContent = `of ${total} answered`;
-      const wanted = Math.min(total, 100);
-      while (bulbs.children.length > wanted) bulbs.lastChild.remove();
-      while (bulbs.children.length < wanted) bulbs.append(h('i'));
-      const across = Math.ceil(Math.sqrt(wanted * 1.4)) || 1;
-      bulbs.style.setProperty('--across', across);
-      bulbs.style.setProperty('--bulb', Math.min(1.5, 13.4 / across - 0.42));
-      [...bulbs.children].forEach((bulb, i) => bulb.classList.toggle('is-lit', i < state.answeredCount));
+      dial.style.setProperty('--left', total ? state.answeredCount / total : 0);
     };
   }
 
@@ -196,7 +185,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
       h('li', { class: `colour-${index} ${index === state.rightIndex ? 'is-right' : 'is-wrong'}` },
         h('strong', {}, String(votes)),
         h('div', { class: 'bar', style: { '--height': votes / most, '--i': index } }),
-        h('span', { class: 'foot' }, shape(index), index === state.rightIndex && icon(TICK, 'tick')))));
+        h('span', { class: 'foot' }, shape(index), index === state.rightIndex && glyph('check', 'tick')))));
     chart.append(h('li', { class: 'plinth', 'aria-hidden': 'true' }));
     stage.replaceChildren(questionMeta(h('span', { class: 'tally' }, `${rightVotes} of ${state.players.length} got it right`)), questionTitle(),
       h('div', { class: 'chart' }, chart), answerTiles(state.rightIndex));
@@ -207,13 +196,12 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     sound.leaderboard();
     studio.mood('show');
     const best = Math.max(1, ...state.leaderboard.map((row) => row.score));
-    const colours = [3, 1, 0, 2]; // First, second and third match the podium.
     const place = (position) => Math.min(position, 5.4); // Past 5th waits just below the list, faded out.
     const rows = state.leaderboard.map((row) => {
       const score = h('span', { class: 'score' }, number(row.previousScore));
       const rank = h('span', { class: 'rank' }, String(row.previousPosition + 1));
       const el = h('li', {
-        class: `colour-${colours[row.position % 4]} ${row.previousPosition >= 5 ? 'is-out' : ''}`,
+        class: row.previousPosition >= 5 ? 'is-out' : '',
         style: { '--row': place(row.previousPosition), '--share': row.previousScore / best },
       }, rank, h('span', { class: 'name' }, row.name), score);
       return { ...row, el, rankEl: rank, scoreEl: score };
@@ -251,12 +239,12 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     const untilReveal = (ms) => began + ms - performance.now();
     const winners = state.ranking.slice(0, 3);
     const slot = markSlot();
-    studio.mood('dark', slot);
+    studio.mood('podium', slot);
     const steps = [2, 1, 3].map((slot) => {
       const player = winners[slot - 1];
-      return player && h('li', { class: `step step-${slot} colour-${{ 1: 3, 2: 1, 3: 0 }[slot]}` },
+      return player && h('li', { class: `step step-${slot}` },
         h('div', { class: 'winner' }, h('strong', { class: sizeClass(player.name, 11, 16) }, player.name), h('span', {}, `${number(player.score)} pts`)),
-        h('div', { class: 'block' }, ordinal(player.rank)));
+        h('div', { class: 'block' }, h('b', {}, ordinal(player.rank))));
     });
     const podiumView = h('div', { class: 'podium-view' }, slot, h('ol', { class: 'podium' }, steps));
     const columns = state.ranking.length > 26 ? 3 : 2;
@@ -277,7 +265,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     function showRanking(visible) {
       rankingView.hidden = !visible;
       podiumView.hidden = visible;
-      studio.mood('dark', visible ? null : slot);
+      studio.mood('podium', visible ? null : slot);
       swap.textContent = visible ? 'Show podium' : 'Show full ranking';
     }
     showRanking(false);
@@ -315,6 +303,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
 
   function update(next) {
     state = next;
+    applyTheme(document.documentElement, state.theme);
     root.className = `live phase-${state.phase}`;
     // The podium needs the height, so the quiz title moves up here.
     if (state.phase === 'podium') joinHint.replaceChildren(h('strong', {}, state.title));
@@ -336,12 +325,8 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     scene.refresh?.();
   }
 
-  // Keeps free hosting awake while a game is waiting or paused.
-  const keepAwake = setInterval(() => fetch('/healthz').catch(() => {}), 5 * 60 * 1000);
-
   function close() {
     leaveScene();
-    clearInterval(keepAwake);
     document.querySelectorAll('dialog').forEach((box) => box.remove());
     onLeave();
   }

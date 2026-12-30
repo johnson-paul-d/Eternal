@@ -12,7 +12,7 @@ httpServer.on('error', (error) => {
 });
 
 httpServer.listen(port, () => {
-  console.log(`The quiz is running.\n  Players: http://localhost:${port}\n  Host:    http://localhost:${port}/host`);
+  console.log(`The quiz is running.\n  Players: http://localhost:${port}\n  Admin:   http://localhost:${port}/admin`);
   if (!hostPassword) console.warn('HOST_PASSWORD is not set, so nobody can sign in as host yet. See README.md.');
 });
 

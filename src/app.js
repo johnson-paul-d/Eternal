@@ -7,6 +7,7 @@ import { Server } from 'socket.io';
 import { checkQuiz } from '../public/js/quiz-format.js';
 import { mountBoard } from './board-server.js';
 import { Game } from './game.js';
+import { prepareQuiz } from './prepare.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const MAX_GAMES = 20;
@@ -40,13 +41,20 @@ export function createApp({ hostPassword, clock = systemClock }) {
   });
   app.get('/healthz', (req, res) => res.type('text').send('ok'));
   const photoBoard = mountBoard(app, { hostPassword, clock });
-  app.get('/host', (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
+  app.get(['/admin', '/host'], (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
+  app.get('/picture/:key', (req, res) => {
+    for (const game of games.values()) {
+      const picture = game.pictures.get(req.params.key);
+      if (picture) { res.set('Cache-Control', 'private, max-age=3600').type(picture.type).send(picture.data); return; }
+    }
+    res.status(404).end();
+  });
   app.use(express.static(PUBLIC_DIR, { maxAge: 0 }));
   app.use((req, res) => res.redirect('/'));
 
   const httpServer = createServer(app);
   // Short heartbeats, so a phone that silently drops off is noticed quickly.
-  const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000 });
+  const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000, maxHttpBufferSize: 7_000_000 });
   photoBoard.attach(io);
 
   // ---- Sending views ---------------------------------------------------------------------------
@@ -65,15 +73,18 @@ export function createApp({ hostPassword, clock = systemClock }) {
   function endGame(game) {
     game.dispose();
     games.delete(game.code);
-    io.to(hostRoom(game.code)).emit('ended');
+    io.to(hostRoom(game.code)).emit('ended', { code: game.code });
     for (const player of game.players.values()) io.to(playerRoom(game.code, player.id)).emit('ended');
     io.socketsLeave(hostRoom(game.code));
   }
 
-  function newCode() {
+  /** Uses the host's own code if they set one and it is free. Otherwise makes a random one. */
+  function pickCode(wanted) {
+    if (wanted && games.has(wanted)) return { error: `Code ${wanted} is already in use. Find that game under Live games, or pick another code.` };
+    if (wanted) return { code: wanted };
     let code;
     do code = String(randomInt(100_000, 1_000_000)); while (games.has(code));
-    return code;
+    return { code };
   }
 
   // ---- Host sign-in ----------------------------------------------------------------------------
@@ -91,7 +102,7 @@ export function createApp({ hostPassword, clock = systemClock }) {
   }
 
   const openGames = () => [...games.values()].map((game) => ({
-    code: game.code, title: game.quiz.title, playerCount: game.players.size,
+    code: game.code, title: game.quiz.title, playerCount: game.players.size, phase: game.phase,
   }));
 
   // ---- Socket messages -------------------------------------------------------------------------
@@ -142,13 +153,17 @@ export function createApp({ hostPassword, clock = systemClock }) {
       const { quiz, errors } = checkQuiz(rawQuiz);
       if (errors.length) return { error: errors[0] };
       if (games.size >= MAX_GAMES) return { error: 'Too many games are open. End one first.' };
+      const { code, error } = pickCode(quiz.settings.code);
+      if (error) return { error };
+      const ready = prepareQuiz(quiz);
       const game = new Game({
-        code: newCode(),
-        quiz,
+        code,
+        quiz: ready.quiz,
         clock,
         newId: () => randomBytes(6).toString('hex'),
         onChange: (audience) => broadcast(game, audience),
       });
+      game.pictures = ready.pictures;
       games.set(game.code, game);
       socket.join(hostRoom(game.code));
       return { state: game.hostView() };
@@ -156,6 +171,24 @@ export function createApp({ hostPassword, clock = systemClock }) {
 
     onHostGame('host:open', (game) => {
       socket.join(hostRoom(game.code));
+      return { state: game.hostView() };
+    });
+
+    // A new code is only possible before anyone has joined with the old one.
+    onHostGame('host:recode', (game, { wanted }) => {
+      const own = String(wanted ?? '').replace(/\s/g, '');
+      if (own && !/^\d{6}$/.test(own)) return { error: 'Your own game code must be exactly 6 digits.' };
+      if (own === game.code) return { state: game.hostView() };
+      if (game.phase !== 'lobby' || game.players.size > 0) return { error: 'People have already joined with this code, so it cannot change.' };
+      const { code, error } = pickCode(own);
+      if (error) return { error };
+      const old = game.code;
+      games.delete(old);
+      game.code = code;
+      games.set(code, game);
+      io.in(hostRoom(old)).socketsJoin(hostRoom(code));
+      io.in(hostRoom(old)).socketsLeave(hostRoom(old));
+      broadcast(game, 'host');
       return { state: game.hostView() };
     });
 
@@ -172,7 +205,10 @@ export function createApp({ hostPassword, clock = systemClock }) {
     onHostGame('host:again', (game, { phaseId, quiz: rawQuiz }) => {
       const { quiz, errors } = checkQuiz(rawQuiz);
       if (errors.length) return { error: errors[0] };
-      return game.playAgain(phaseId, quiz);
+      const ready = prepareQuiz(quiz);
+      const result = game.playAgain(phaseId, ready.quiz);
+      if (!result.error) game.pictures = ready.pictures;
+      return result;
     });
 
     onHostGame('host:end', (game) => {

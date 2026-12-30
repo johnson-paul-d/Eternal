@@ -1,125 +1,100 @@
 /*
-  Eternal's brand is black on white, so the room is a white photo studio with a black lacquer mark.
-  Colour comes from four stage lights that match the four answers. Panels are frosted glass.
+  Eternal's brand is black, white and one fine line. The game runs on dark satin with a chrome mark;
+  the admin area is white. Each quiz can pick a theme and an accent colour, and everything follows.
 */
-:root {
-  --ink: #0a0a0a;
-  --paper: #ffffff;
-  --tangerine: #ff9a3c;
-  --mint: #3fe0a8;
-  --pink: #ff8dc7;
-  --lemon: #ffe14d;
-  --danger: #a80f38;
-  --focus: #0b45d9;
-  --font: "Segoe UI Variable Display", "Avenir Next", "Segoe UI", "Roboto", system-ui, sans-serif;
+:root, [data-theme=onyx] {
+  --base: #0d0e10; --text: #f4f4f6; --muted: #b4b6bd; --line: rgb(255 255 255 / .15); --line-soft: rgb(255 255 255 / .08);
+  --surface: rgb(255 255 255 / .065); --panel: rgb(20 21 25 / .62); --accent: #e4e4e8;
+  --solid: #f4f4f6; --on-solid: #0d0e10; --danger: #ff9aa9; --shade: rgb(0 0 0 / .5);
+}
+[data-theme=midnight] { --base: #0a1122; --text: #f2f5fc; --muted: #aeb8cf; --surface: rgb(170 196 255 / .08); --panel: rgb(12 20 42 / .62); --accent: #8fb1ff; --solid: #f2f5fc; --on-solid: #0a1122; --line: rgb(190 208 255 / .18); --line-soft: rgb(190 208 255 / .09); --danger: #ff9aa9; --shade: rgb(0 0 0 / .5); }
+[data-theme=evergreen] { --base: #081512; --text: #f1f7f4; --muted: #a9bdb5; --surface: rgb(170 255 220 / .07); --panel: rgb(8 26 21 / .62); --accent: #7fd6b0; --solid: #f1f7f4; --on-solid: #081512; --line: rgb(190 255 226 / .16); --line-soft: rgb(190 255 226 / .08); --danger: #ff9aa9; --shade: rgb(0 0 0 / .5); }
+[data-theme=bordeaux] { --base: #180a10; --text: #faf2f4; --muted: #c9b0b7; --surface: rgb(255 190 208 / .08); --panel: rgb(36 13 22 / .62); --accent: #f2a0b4; --solid: #faf2f4; --on-solid: #180a10; --line: rgb(255 206 220 / .17); --line-soft: rgb(255 206 220 / .09); --danger: #ffb0b0; --shade: rgb(0 0 0 / .5); }
+[data-theme=porcelain] { --base: #f1f2f4; --text: #101114; --muted: #565960; --surface: rgb(255 255 255 / .72); --panel: rgb(255 255 255 / .74); --accent: #17181c; --solid: #101114; --on-solid: #ffffff; --line: rgb(16 17 20 / .16); --line-soft: rgb(16 17 20 / .09); --danger: #b1173a; --shade: rgb(16 17 20 / .16); }
 
-  --text: var(--ink);
-  --muted: #333333;
-  --glass: linear-gradient(140deg, rgb(255 255 255 / .82), rgb(255 255 255 / .5));
-  --glass-solid: rgb(255 255 255 / .78); /* for small or repeated pieces, where blur would cost too much */
-  --rim: rgb(255 255 255 / .95);
-  --glass-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgb(10 10 10 / .08), 0 2px 4px rgb(10 10 10 / .06), 0 24px 50px -14px rgb(10 10 10 / .3);
-  --cap: linear-gradient(180deg, #3b3b3b, #0a0a0a 55%, #000);
-  --cap-text: var(--paper);
-  --cap-edge: #6d6d6d;
-  --backdrop:
-    radial-gradient(60% 80% at 8% 40%, #ffc3e1, transparent), radial-gradient(50% 70% at 36% 25%, #ffd2a4, transparent),
-    radial-gradient(50% 70% at 66% 35%, #fff0a6, transparent), radial-gradient(60% 80% at 95% 40%, #aef3da, transparent), #f7f7f7;
-}
-/* Lights out: the podium. */
-.is-dark {
-  --text: var(--paper);
-  --muted: #d6d6d6;
-  --glass: linear-gradient(140deg, rgb(255 255 255 / .17), rgb(255 255 255 / .06));
-  --glass-solid: rgb(255 255 255 / .12);
-  --rim: rgb(255 255 255 / .3);
-  --glass-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 24px 50px -14px rgb(0 0 0 / .8);
-  --cap: linear-gradient(180deg, #ffffff, #ececec 55%, #d2d2d2);
-  --cap-text: var(--ink);
-  --cap-edge: #8c8c8c;
-  --focus: var(--lemon);
-  --backdrop: radial-gradient(60% 60% at 50% 20%, #33302a, transparent), #08080a;
-}
+:root { --font: "Segoe UI Variable Display", "SF Pro Display", -apple-system, "Segoe UI", "Roboto", system-ui, sans-serif; }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-/* The backdrop belongs to the page root, so the 3D canvas can sit between it and the content. */
-html { -webkit-text-size-adjust: 100%; background: var(--backdrop); background-attachment: fixed; }
-body {
-  font-family: var(--font); font-weight: 600; line-height: 1.25;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
+html { -webkit-text-size-adjust: 100%; background: radial-gradient(90% 70% at 62% 30%, color-mix(in srgb, var(--accent) 9%, var(--base)), var(--base)) fixed; color-scheme: dark; }
+html[data-theme=porcelain] { color-scheme: light; }
+body { font-family: var(--font); font-weight: 400; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
 #stage { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; border: 0; -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; border: 0; background: none; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; }
-:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
-h1, h2 { font-weight: 700; line-height: 1.12; text-wrap: balance; letter-spacing: -.01em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1, h2 { font-weight: 600; line-height: 1.14; text-wrap: balance; letter-spacing: -.022em; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.colour-0 { --tile: var(--tangerine); --tile-light: #ffc48d; --edge: #b9570a; }
-.colour-1 { --tile: var(--mint); --tile-light: #9af3d3; --edge: #0f8159; }
-.colour-2 { --tile: var(--pink); --tile-light: #ffc4e2; --edge: #b83e7c; }
-.colour-3 { --tile: var(--lemon); --tile-light: #fff2a8; --edge: #a98c0a; }
-.shape, .icon, .mark, .tick { fill: currentColor; flex: none; }
-.logo { display: block; }
-.is-dark .logo { filter: invert(1); }
+/* The four answers: deep, even tones that carry white text, each with its own shape. */
+.colour-0 { --tile: #2f55d4; --tile-top: #4168e6; }
+.colour-1 { --tile: #0b6e67; --tile-top: #11857c; }
+.colour-2 { --tile: #a94c0c; --tile-top: #bf5a14; }
+.colour-3 { --tile: #96194f; --tile-top: #ae2460; }
+.shape, .icon { fill: currentColor; flex: none; }
+.glyph, .tick { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.dots { stroke-width: 2.6; }
+.tick { stroke-width: 2.4; }
+.logo { display: block; filter: invert(1); }
+[data-theme=porcelain] .logo { filter: none; }
 
 .glass {
-  background: var(--glass); border: 1px solid var(--rim); box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5);
+  background: var(--panel); border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .1), 0 30px 60px -20px var(--shade);
+  -webkit-backdrop-filter: blur(26px) saturate(1.2); backdrop-filter: blur(26px) saturate(1.2);
 }
-
-/* Where the 3D mark floats. The flat logo inside only shows when 3D is not available. */
 .mark-slot { display: grid; place-items: center; pointer-events: none; }
-.mark-slot img { width: 78%; height: 78%; object-fit: contain; }
-.is-dark .mark-slot img { filter: invert(1); }
+.mark-slot img { width: 78%; height: 78%; object-fit: contain; filter: invert(1); opacity: .9; }
+[data-theme=porcelain] .mark-slot img { filter: none; }
 .has-3d .mark-slot img { visibility: hidden; }
 
-/* Coloured glass blocks with real thickness: a lit top, a glossy face and a solid edge underneath. */
 .slab {
-  color: var(--ink);
-  background: linear-gradient(180deg, var(--tile-light), var(--tile) 42%);
-  box-shadow: inset 0 2px 0 rgb(255 255 255 / .8), inset 0 -2px 6px rgb(10 10 10 / .1), 0 var(--thick, 9px) 0 var(--edge), 0 calc(var(--thick, 9px) * 2.4) calc(var(--thick, 9px) * 2.6) rgb(10 10 10 / .26);
+  color: #fff; border: 1px solid rgb(255 255 255 / .16);
+  background: linear-gradient(180deg, var(--tile-top), var(--tile) 70%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 14px 28px -14px var(--shade);
 }
-.slab .shape { padding: .3em; border-radius: 28%; background: rgb(255 255 255 / .6); box-shadow: inset 0 1px 0 #fff, 0 .12em .2em rgb(10 10 10 / .2); overflow: visible; }
+.double { padding: .1em .7em; border-radius: 99px; border: 1px solid var(--accent); color: var(--text); }
 
-/* Buttons are built like game show buzzers: a solid cap that sinks when pressed. */
 .button {
-  display: inline-block; padding: .6em 1.2em; border-radius: .7em; font-weight: 700; text-align: center;
-  background: var(--cap); color: var(--cap-text); box-shadow: inset 0 1px 0 rgb(255 255 255 / .45), 0 .24em 0 var(--cap-edge), 0 .7em 1em -.2em rgb(10 10 10 / .35);
-  transition: filter .2s, transform .12s, box-shadow .12s;
+  display: inline-flex; align-items: center; justify-content: center; gap: .5em; padding: .6em 1.15em; border-radius: 10px;
+  font-weight: 600; white-space: nowrap; border: 1px solid transparent; background: var(--solid); color: var(--on-solid); transition: opacity .18s, background .18s, border-color .18s;
 }
-.button:hover:not(:disabled) { filter: brightness(1.25); }
-.is-dark .button:hover:not(:disabled) { filter: brightness(.92); }
-.button:active:not(:disabled) { transform: translateY(.18em); box-shadow: inset 0 1px 0 rgb(255 255 255 / .45), 0 .06em 0 var(--cap-edge), 0 .2em .4em rgb(10 10 10 / .35); }
-.button:disabled { background: #6b6b6b; color: #fff; box-shadow: none; }
-.button.quiet { --cap: linear-gradient(180deg, #fff, #f1f1f1 60%, #e2e2e2); --cap-text: var(--ink); --cap-edge: #a6a6a6; }
-.button.quiet:hover:not(:disabled) { filter: brightness(.94); }
+.button:hover:not(:disabled) { opacity: .86; }
+.button:active:not(:disabled) { transform: translateY(1px); }
+.button:disabled { opacity: .4; }
+.button.quiet { background: transparent; color: var(--text); border-color: var(--line); }
+.button.quiet:hover:not(:disabled) { opacity: 1; border-color: currentColor; }
+.link { padding: 4px 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.problem, .hint { color: var(--danger); }
+.problem:empty, .hint:empty { display: none; }
 
 #connecting {
-  position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; justify-items: center; gap: 14px;
-  padding: 24px; text-align: center; font-size: 20px; color: var(--ink); background: rgb(255 255 255 / .86);
+  position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; justify-items: center; gap: 12px;
+  padding: 24px; text-align: center; font-size: 17px; background: color-mix(in srgb, var(--base) 88%, transparent);
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
 }
-#connecting img { width: 120px; animation: turn 2.4s cubic-bezier(.5, 0, .5, 1) infinite alternate; }
-#connecting strong { font-size: 32px; }
-#connecting p { visibility: hidden; max-width: 24em; }
+#connecting img { width: 72px; margin-bottom: 12px; filter: invert(1); animation: breathe 1.6s ease-in-out infinite alternate; }
+[data-theme=porcelain] #connecting img { filter: none; }
+#connecting strong { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+#connecting p { visibility: hidden; max-width: 24em; color: var(--muted); }
 #connecting.is-slow p { visibility: visible; }
-@keyframes turn { from { transform: perspective(400px) rotateY(-50deg); } to { transform: perspective(400px) rotateY(50deg); } }
+@keyframes breathe { from { opacity: .3; } }
 
+/* Dialogs are always light, like the admin area they mostly belong to. */
 .box {
-  margin: auto; padding: 28px; border: 1px solid #fff; border-radius: 24px; width: min(520px, calc(100vw - 32px));
-  background: rgb(255 255 255 / .94); color: var(--ink); font-size: 20px; box-shadow: 0 40px 90px rgb(10 10 10 / .45);
-  --cap: linear-gradient(180deg, #3b3b3b, #0a0a0a 55%, #000); --cap-text: var(--paper); --cap-edge: #6d6d6d; --focus: #0b45d9;
+  --text: #101114; --muted: #565960; --line: rgb(16 17 20 / .16); --line-soft: rgb(16 17 20 / .09); --solid: #101114; --on-solid: #fff; --accent: #17181c; --danger: #b1173a;
+  color-scheme: light; margin: auto; padding: 28px; border: 0; border-radius: 18px; width: min(460px, calc(100vw - 32px));
+  background: #fff; color: var(--text); font-size: 17px; box-shadow: 0 40px 100px -10px rgb(0 0 0 / .5);
 }
-.box[open] { animation: come-forward .3s cubic-bezier(.2, .9, .3, 1) backwards; }
-@keyframes come-forward { from { opacity: 0; transform: perspective(900px) translateZ(-200px) rotateX(12deg); } }
-.box::backdrop { background: rgb(10 10 10 / .5); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
-.box .row { display: flex; justify-content: flex-end; gap: 14px; margin-top: 24px; }
+.box[open] { animation: come-forward .28s cubic-bezier(.2, .9, .3, 1) backwards; }
+@keyframes come-forward { from { opacity: 0; transform: perspective(1200px) translateY(16px) translateZ(-60px); } }
+.box::backdrop { background: rgb(8 9 11 / .5); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+.box .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
 .notice {
-  position: fixed; z-index: 60; left: 50%; bottom: 32px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px);
-  padding: 14px 22px; border-radius: 14px; font-size: 20px; background: rgb(10 10 10 / .92); color: var(--paper); box-shadow: 0 16px 40px rgb(10 10 10 / .4);
+  position: fixed; z-index: 60; inset: auto auto 28px 50%; transform: translateX(-50%); margin: 0; border: 0; width: max-content; max-width: calc(100vw - 32px);
+  display: flex; gap: 18px; padding: 12px 18px; border-radius: 12px; font-size: 16px; background: #101114; color: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / .16), 0 18px 44px rgb(0 0 0 / .35);
 }
+.notice button { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

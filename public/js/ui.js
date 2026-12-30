@@ -8,7 +8,7 @@ export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
     if (value === undefined || value === null || value === false) continue;
-    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
     else if (key === 'class') el.className = value;
     else if (key === 'style') for (const [name, v] of Object.entries(value)) el.style.setProperty(name, v);
     else if (key in el && !key.includes('-') && key !== 'list' && key !== 'form') el[key] = value;
@@ -20,10 +20,10 @@ export function h(tag, props = {}, ...children) {
 
 const SVG = 'http://www.w3.org/2000/svg';
 const SHAPES = [
-  { name: 'star', path: 'M50 6 63 36 95 39 71 61 78 93 50 76 22 93 29 61 5 39 37 36Z' },
-  { name: 'moon', path: 'M62 6A45 45 0 1 0 94 66 38 38 0 0 1 62 6Z' },
-  { name: 'heart', path: 'M50 91C10 62 4 43 9 28 15 10 39 7 50 28 61 7 85 10 91 28 96 43 90 62 50 91Z' },
-  { name: 'bolt', path: 'M60 4 16 56H45L36 96 84 40H54Z' },
+  { name: 'hexagon', path: 'M50 4 90 27V73L50 96 10 73V27Z' },
+  { name: 'arch', path: 'M10 92V48A40 40 0 0 1 90 48V92Z' },
+  { name: 'cross', path: 'M35 8H65V35H92V65H65V92H35V65H8V35H35Z' },
+  { name: 'slant', path: 'M34 12H98L66 88H2Z' },
 ];
 export const shapeName = (index) => SHAPES[index].name;
 
@@ -41,8 +41,45 @@ export function icon(path, className = 'icon') {
   svg.append(el);
   return svg;
 }
-export const TICK = 'M10 54 24 40 41 57 77 18 91 32 41 84Z';
-export const CROSS = 'M22 8 50 36 78 8 92 22 64 50 92 78 78 92 50 64 22 92 8 78 36 50 8 22Z';
+
+// Thin line icons on a 24 by 24 grid.
+const LINES = {
+  check: 'M4.5 12.5 9.5 17.5 19.5 6.5',
+  close: 'M6 6 18 18M18 6 6 18',
+  dash: 'M6 12H18',
+  plus: 'M12 5V19M5 12H19',
+  back: 'M15 5 8 12 15 19',
+  undo: 'M8 5 4 9 8 13M4 9H14A5.5 5.5 0 0 1 14 20H9',
+  redo: 'M16 5 20 9 16 13M20 9H10A5.5 5.5 0 0 0 10 20H15',
+  copy: 'M9 9H20V20H9ZM15 9V4H4V15H9',
+  trash: 'M5 7H19M10 7V4H14V7M7 7 8 20H16L17 7M10.5 11V16M13.5 11V16',
+  picture: 'M4 5H20V19H4ZM4 16 9 11 13 15 16 12 20 16M15.5 8.700V8.800',
+  save: 'M12 4V15M7 10.500 12 15.500 17 10.500M5 19.500H19',
+  list: 'M9 6H20M9 12H20M9 18H20M4 6H4.100M4 12H4.100M4 18H4.100',
+  grid: 'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',
+  half: 'M4 5H11V19H4ZM13 5H20V19H13Z',
+  live: 'M12 10.500A1.500 1.500 0 1 1 12 13.500 1.500 1.500 0 0 1 12 10.500ZM7.500 16.500A6.400 6.400 0 0 1 7.500 7.500M16.500 7.500A6.400 6.400 0 0 1 16.500 16.500M4.700 19.300A10.300 10.300 0 0 1 4.700 4.700M19.300 4.700A10.300 10.300 0 0 1 19.300 19.300',
+  shuffle: 'M4 7H8L16 17H20M4 17H8L16 7H20M17.500 4.500 20 7 17.500 9.500M17.500 14.500 20 17 17.500 19.500',
+  exit: 'M14 4H5V20H14M10 12H20M16.500 8.500 20 12 16.500 15.500',
+};
+export function glyph(name, className = 'glyph') {
+  const svg = icon(LINES[name], className);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  return svg;
+}
+/** Six dots that say "drag me". */
+export function gripDots() {
+  const svg = icon('M8 5.500h.01M16 5.500h.01M8 12h.01M16 12h.01M8 18.500h.01M16 18.500h.01', 'glyph dots');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  return svg;
+}
+
+/** Gives an element (or the whole page) a quiz's theme and accent colour. */
+export function applyTheme(el, theme) {
+  el.dataset.theme = theme?.preset ?? 'onyx';
+  if (theme?.accent) el.style.setProperty('--accent', theme.accent);
+  else el.style.removeProperty('--accent');
+}
 
 export const logo = () => h('img', { class: 'logo', src: '/brand/eternal-logo.svg', alt: 'Eternal' });
 /** An empty space for the 3D mark to float in. Pass it to stage.mood(). */
@@ -110,22 +147,34 @@ export function connectToServer() {
   return { socket, ask };
 }
 
+/** Shows a dialog and removes it from the page when it closes. */
+export function openBox(className, ...children) {
+  const box = h('dialog', { class: `box ${className}` }, ...children);
+  box.addEventListener('close', () => box.remove());
+  // A click on the dimmed area outside closes it.
+  box.addEventListener('pointerdown', (event) => { if (event.target === box) box.close(''); });
+  document.body.append(box);
+  box.showModal();
+  return box;
+}
+
 export function confirmBox(message, actionLabel) {
   return new Promise((resolve) => {
-    const box = h('dialog', { class: 'box' },
+    const box = openBox('confirm',
       h('p', {}, message),
       h('div', { class: 'row' },
         h('button', { class: 'button quiet', onclick: () => box.close('no') }, 'Cancel'),
         h('button', { class: 'button', onclick: () => box.close('yes') }, actionLabel)));
-    box.addEventListener('close', () => { box.remove(); resolve(box.returnValue === 'yes'); });
-    document.body.append(box);
-    box.showModal();
+    box.addEventListener('close', () => resolve(box.returnValue === 'yes'));
   });
 }
 
-export function notice(message) {
+/** A short message at the bottom of the screen, with an optional action such as Undo. */
+export function notice(message, action) {
   document.querySelector('.notice')?.remove();
-  const el = h('div', { class: 'notice', role: 'status' }, message);
+  const el = h('div', { class: 'notice', role: 'status', popover: 'manual' }, h('span', {}, message),
+    action && h('button', { onclick: () => { el.remove(); action.run(); } }, action.label));
   document.body.append(el);
-  setTimeout(() => el.remove(), 5000);
+  el.showPopover?.(); // Keeps it above any open dialog.
+  setTimeout(() => el.remove(), action ? 8000 : 5000);
 }
