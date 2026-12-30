@@ -2,6 +2,7 @@
 import { openBuilder } from './builder.js';
 import { fileDrop } from './drag.js';
 import { openLiveGame } from './live.js';
+import { openOnline } from './online.js';
 import { checkQuiz, isInfoSlide } from './quiz-format.js';
 import { addQuiz, copyQuiz, deleteQuiz, exportText, importText, listQuizzes, loadQuizzes } from './quizzes.js';
 import { download } from './results.js';
@@ -23,6 +24,20 @@ let builder = null;
 let openGames = [];
 let view = null; // 'login', 'quizzes', 'games' or 'builder'
 const ready = loadQuizzes();
+const online = openOnline({
+  ask,
+  onList() { if (view === 'quizzes') refreshQuizzes(); },
+  onStatus() { builder?.paintStatus(); if (view === 'quizzes') paintSaving(); },
+  onQuiz(quiz, what, count) {
+    if (what === 'lost') notice(`${plural(count, 'photo')} in "${quiz.title || 'Untitled quiz'}" could not be found any more. Please add ${count === 1 ? 'it' : 'them'} again.`);
+    if (builder?.quiz !== quiz) return;
+    if (what === 'gone') { builder.close(); builder = null; showAdmin(); notice('This quiz was deleted on another computer.'); return; }
+    builder.showOutside();
+    if (what !== 'lost') notice(what === 'changed' ? 'This quiz was changed on another computer. You see the newest version.' : 'This quiz was changed on another computer at the same time. Both versions are kept. This one is yours.');
+  },
+});
+/** Gets the quizzes saved online, without keeping anyone waiting for long. */
+const catchUp = () => Promise.race([online.sync(), new Promise((resolve) => setTimeout(resolve, 5000))]);
 
 function remember(changes) {
   session = { ...session, ...changes };
@@ -36,8 +51,9 @@ socket.on('connect', async () => {
   if (reply.offline) { socket.disconnect().connect(); return; }
   if (!reply.ok) { signOut(); return; }
   openGames = reply.games;
+  const caughtUp = catchUp();
   if (session.code) await enterGame(session.code);
-  else if (view !== 'builder') showAdmin(view === 'games' ? 'games' : 'quizzes');
+  else if (view !== 'builder') { if (!view) await caughtUp; showAdmin(view === 'games' ? 'games' : 'quizzes'); }
   if (share) await ask('host:open', { code: share.code }); // Carry on receiving player counts.
 });
 socket.on('state', (state) => {
@@ -46,6 +62,7 @@ socket.on('state', (state) => {
   share?.update(state);
   if (live && state.code === session.code) live.update(state);
 });
+socket.on('library', online.heard);
 socket.on('ended', ({ code } = {}) => { if (code === session.code) live?.close(); });
 
 // Free hosting sleeps when nobody visits, which would lose open games. This keeps it awake while any are open.
@@ -85,6 +102,9 @@ function showLogin() {
       if (!reply.ok) { problem.textContent = reply.error; password.select(); return; }
       remember({ token: reply.token });
       openGames = reply.games;
+      button.disabled = true;
+      button.textContent = 'Getting your quizzes';
+      await catchUp();
       showAdmin();
     },
   }, h('label', { htmlFor: 'password' }, 'Host password'), password, problem, button)), slot);
@@ -108,7 +128,7 @@ function showAdmin(name = 'quizzes') {
   app.replaceChildren(
     h('nav', { class: 'admin-nav', 'aria-label': 'Admin' }, logo(),
       link('quizzes', 'grid', 'Quizzes'), link('games', 'live', 'Live games', openGames.length),
-      h('button', { class: 'sign-out', onclick: signOut }, glyph('exit'), 'Sign out')),
+      h('button', { class: 'sign-out', onclick: async ({ currentTarget }) => { currentTarget.disabled = true; await online.leave(); signOut(); } }, glyph('exit'), 'Sign out')),
     name === 'games' ? gamesPage() : quizzesPage());
 }
 
@@ -123,9 +143,33 @@ function quizzesPage() {
     quizzes.length
       ? h('ul', { class: 'quiz-grid' }, quizzes.map(quizCard))
       : h('div', { class: 'empty' }, h('h2', {}, 'No quizzes yet'), h('p', {}, 'Choose New quiz to build one, or drop an exported quiz file here.')),
-    h('p', { class: 'page-note' }, 'Quizzes are saved in this browser only. Export them to keep a copy or move them to another computer.'));
+    h('p', { class: 'page-note', role: 'status' }));
   fileDrop(main, importFile);
+  main.querySelector('.page-head').after(h('div', { class: 'page-alert', role: 'alert', hidden: true },
+    h('p', {}), h('button', { class: 'button quiet', onclick: () => online.sync() }, 'Try again')));
+  paintSaving(main);
   return main;
+}
+
+/** Says where the quizzes are saved, and what is wrong if they are not online. */
+function paintSaving(main = app.querySelector('.admin-main')) {
+  const alert = main?.querySelector('.page-alert');
+  if (!alert) return;
+  const { problem, unsaved } = online;
+  alert.hidden = !problem;
+  alert.querySelector('p').textContent = problem && `Quizzes are saved in this browser only for now. ${problem}`;
+  main.querySelector('.page-note').textContent = problem ? ''
+    : online.isOff ? 'Quizzes are saved in this browser only. Export them to keep a copy or move them to another computer.'
+      : online.isLooking ? 'Looking for your quizzes online.'
+        : unsaved ? `Saving ${unsaved === 1 ? '1 quiz' : `${unsaved} quizzes`} online.`
+          : 'Quizzes are saved online. They are here wherever you sign in.';
+}
+
+/** Shows the list again after it changed on another computer, without jumping to the top. */
+function refreshQuizzes() {
+  const { scrollTop } = document.scrollingElement;
+  showAdmin();
+  document.scrollingElement.scrollTop = scrollTop;
 }
 
 function quizCard(quiz) {
@@ -148,7 +192,7 @@ function quizCard(quiz) {
       h('button', { class: 'icon-button', title: 'Export', 'aria-label': `Export ${name}`, onclick: () => exportFile([quiz], name) }, glyph('save')),
       h('button', {
         class: 'icon-button', title: 'Delete', 'aria-label': `Delete ${name}`,
-        onclick: async () => { if (await confirmBox(`Delete "${name}"? This cannot be undone.`, 'Delete quiz')) { deleteQuiz(quiz.id); showAdmin(); } },
+        onclick: async () => { if (await confirmBox(`Delete "${name}"? ${online.isOff ? 'This cannot be undone.' : 'It is deleted on every computer.'}`, 'Delete quiz')) { deleteQuiz(quiz.id); showAdmin(); } },
       }, glyph('trash'))));
 }
 
@@ -181,14 +225,14 @@ async function importFile(file) {
   } catch (error) { notice(error.message); }
 }
 
-function exportFile(quizzes, name) {
+async function exportFile(quizzes, name) {
   const safe = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'quiz';
-  download(`${safe}.json`, exportText(quizzes), 'application/json');
+  try { download(`${safe}.json`, await exportText(quizzes), 'application/json'); } catch (error) { notice(error.message); }
 }
 
 function edit(quizId) {
   enterAdmin('builder');
-  builder = openBuilder({ root: app, quizId, onExit: () => { builder = null; showAdmin(); }, onGenerate: generateCode });
+  builder = openBuilder({ root: app, quizId, online, onExit: () => { builder = null; showAdmin(); }, onGenerate: generateCode });
 }
 
 // ---- Generating a code ---------------------------------------------------------------------------
@@ -196,7 +240,7 @@ function edit(quizId) {
 async function generateCode(quiz, button) {
   const words = button.textContent;
   button.disabled = true;
-  const reply = await sendQuiz(ask, 'host:create', quiz, {}, (done, total) => { button.textContent = `Sending photo ${Math.min(done + 1, total)} of ${total}`; });
+  const reply = await sendQuiz(ask, 'host:create', quiz, { onProgress(done, total) { button.textContent = `Sending photo ${Math.min(done + 1, total)} of ${total}`; } });
   button.disabled = false;
   button.textContent = words;
   if (!reply.ok) { notice(reply.error); return; }

@@ -43,8 +43,11 @@ export function slideHeading(elements) {
 
 // ---- Checking one question -----------------------------------------------------------------------
 
-/** Checks one question. Returns { question, errors }: a cleaned copy and a list of plain-English problems. */
-export function checkQuestion(raw) {
+/**
+ * Checks one question. Returns { question, errors }: a cleaned copy and a list of plain-English problems.
+ * With `draft`, empty answers stay where they are, so an unfinished question can be saved as it is.
+ */
+export function checkQuestion(raw, { draft = false } = {}) {
   const errors = [];
   const source = raw && typeof raw === 'object' ? raw : {};
   const kind = oneOf(source.kind, KINDS);
@@ -63,7 +66,7 @@ export function checkQuestion(raw) {
     readSlide(source, question, errors);
   } else {
     if (!question.text) errors.push('Write the question.');
-    readAnswers(source, question, (words, picture) => words || picture);
+    readAnswers(source, question, (words, picture) => draft || words || picture);
   }
   if (question.text.length > LIMITS.question) errors.push(`Shorten the question to ${LIMITS.question} characters.`);
   if (!isInfoSlide(question)) checkAnswers(source, question, errors);
@@ -238,8 +241,8 @@ function cleanSettings(raw) {
   return settings;
 }
 
-/** Checks a whole quiz. Returns { quiz, errors }. */
-export function checkQuiz(raw) {
+/** Checks a whole quiz. Returns { quiz, errors }. For `draft`, see checkQuestion. */
+export function checkQuiz(raw, options) {
   const errors = [];
   const source = raw && typeof raw === 'object' ? raw : {};
   const quiz = { title: text(source.title), questions: [], theme: cleanTheme(source.theme), settings: cleanSettings(source.settings) };
@@ -257,7 +260,7 @@ export function checkQuiz(raw) {
     return { quiz, errors };
   }
   questions.forEach((item, index) => {
-    const checked = checkQuestion(item);
+    const checked = checkQuestion(item, options);
     quiz.questions.push(checked.question);
     checked.errors.forEach((message) => errors.push(`${checked.question.kind === 'custom' ? 'Slide' : 'Question'} ${index + 1}: ${message}`));
   });

@@ -3,7 +3,7 @@ import { dragSource, fileDrop, sortable } from './drag.js';
 import { segmented, toggle } from './fields.js';
 import { readPicture } from './images.js';
 import { LIMITS, READING_TIMES, THEMES, TIME_LIMITS, checkQuestion, checkQuiz, isInfoSlide, newQuestion, parseBulk } from './quiz-format.js';
-import { getQuiz, saveQuizzes } from './quizzes.js';
+import { getQuiz, keepQuiz } from './quizzes.js';
 import { openSlideEditor } from './slide-editor.js';
 import { customise, newSlide } from './slide-layouts.js';
 import { rightToggle } from './slide.js';
@@ -25,11 +25,18 @@ const BLOCKS = [
 const answerLists = (question) => [question.answers, question.pictures, question.colours].filter(Array.isArray);
 const addSlot = (question) => answerLists(question).forEach((list) => list.push(''));
 
-/** Opens the builder in `root`. Every change is saved straight away. Returns { close, refresh }. */
-export function openBuilder({ root, quizId, onExit, onGenerate }) {
+/**
+ * Opens the builder in `root`. Every change is saved straight away. `online` tells whether it is safe
+ * online too. Returns { quiz, close, refresh, paintStatus, showOutside }.
+ */
+export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
   const quiz = getQuiz(quizId);
-  if (!quiz.questions.length) quiz.questions.push(newQuestion());
-  for (const question of quiz.questions) while (question.kind !== 'custom' && question.answers.length < 2) addSlot(question);
+  /** There is always something to edit: at least one question, with at least two answers. */
+  function complete() {
+    if (!quiz.questions.length) quiz.questions.push(newQuestion());
+    for (const question of quiz.questions) while (question.kind !== 'custom' && question.answers.length < 2) addSlot(question);
+  }
+  complete();
   let selected = 0;
   let tab = 'question';
   let editor = null; // The free canvas, while a custom slide is open.
@@ -53,6 +60,8 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
   const future = [];
   let recordTimer;
   let saveTimer;
+  let isChanged = false; // since it was last saved
+  let fits = true; // in this browser
 
   function record() {
     clearTimeout(recordTimer);
@@ -66,13 +75,22 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
   }
   async function flush() {
     clearTimeout(saveTimer);
-    const ok = await saveQuizzes();
-    status.textContent = ok ? 'Saved in this browser' : 'This browser is out of space. Export the quiz, or remove some pictures.';
-    status.classList.toggle('is-bad', !ok);
+    if (!isChanged) return;
+    isChanged = false;
+    fits = await keepQuiz(quiz);
+    if (!isChanged) paintStatus();
+  }
+  function paintStatus() {
+    const { text, bad } = online.status(quiz);
+    const full = !fits && (online.isOff || online.problem);
+    status.textContent = full ? 'This browser is out of space. Export the quiz, or remove some pictures.' : text;
+    status.classList.toggle('is-bad', Boolean(bad || full));
   }
   /** Call after any change. Typing is grouped, so one undo steps back a phrase rather than a letter. */
   function changed({ typing = false } = {}) {
     status.textContent = 'Saving';
+    isChanged = true;
+    quiz.unsaved = true; // From now on, a version from another computer may not replace it.
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 300);
     if (typing) { clearTimeout(recordTimer); recordTimer = setTimeout(record, 600); } else record();
@@ -87,9 +105,19 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     Object.assign(quiz, JSON.parse(present, unpack));
     selected = Math.min(step.selected, quiz.questions.length - 1);
     title.value = quiz.title;
+    isChanged = true;
     flush();
     paintAll();
     paintHistory();
+  }
+  /** Shows a version that came from another computer. Undo goes back to what was here before. */
+  function showOutside() {
+    complete();
+    record();
+    selected = Math.min(selected, quiz.questions.length - 1);
+    title.value = quiz.title;
+    paintAll();
+    paintStatus();
   }
   const undo = () => timeTravel(past, future);
   const redo = () => timeTravel(future, past);
@@ -194,7 +222,7 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
 
   const say = (message) => { announcer.textContent = message; };
   const announcer = h('p', { class: 'visually-hidden', role: 'status' });
-  const status = h('span', { class: 'save-status', role: 'status' }, 'Saved in this browser');
+  const status = h('span', { class: 'save-status', role: 'status' });
   const title = h('input', { class: 'title-input', 'aria-label': 'Quiz title', value: quiz.title, maxLength: LIMITS.title, placeholder: 'Untitled quiz', oninput: () => { quiz.title = title.value; changed({ typing: true }); } });
   const undoButton = h('button', { class: 'icon-button', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', onclick: undo }, glyph('undo'));
   const redoButton = h('button', { class: 'icon-button', title: 'Redo (Ctrl+Y)', 'aria-label': 'Redo', onclick: redo }, glyph('redo'));
@@ -520,6 +548,7 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     picker, announcer);
   paintAll();
   paintHistory();
+  paintStatus();
 
   function keys(event) {
     if (document.querySelector('dialog[open]')) return;
@@ -539,5 +568,5 @@ export function openBuilder({ root, quizId, onExit, onGenerate }) {
     resizer.disconnect();
     for (const [target, name, fn] of listeners) target.removeEventListener(name, fn);
   }
-  return { close, refresh: paintInspector };
+  return { quiz, close, refresh: paintInspector, paintStatus, showOutside };
 }

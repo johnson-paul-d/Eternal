@@ -1,5 +1,5 @@
 // The panel that appears after "Generate code": the code, a QR code, a link to copy, and ways to change the code.
-import { getQuiz, saveQuizzes } from './quizzes.js';
+import { getQuiz, keepQuiz } from './quizzes.js';
 import { glyph, h, notice, openBox, plural } from './ui.js';
 
 /** Shows the panel for an open game. Returns { update } for live player counts. */
@@ -26,7 +26,7 @@ export function openSharePanel({ ask, state, quizId, onOpenLobby, onClose }) {
     if (!reply.ok) { problem.textContent = reply.error; return; }
     // Remember the choice, so the next game from this quiz does the same.
     const quiz = getQuiz(quizId);
-    if (quiz) { quiz.settings.code = wanted ? reply.state.code : ''; saveQuizzes(); }
+    if (quiz) { quiz.settings.code = wanted ? reply.state.code : ''; keepQuiz(quiz); }
     own.value = '';
     game = reply.state;
     paint();

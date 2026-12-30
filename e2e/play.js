@@ -3,11 +3,13 @@
 //   npm run e2e
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { io as connect } from 'socket.io-client';
 import { createApp } from '../src/app.js';
+import { limit } from '../public/js/limit.js';
+import { startGitHub } from '../test/fake-github.js';
 
 const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
 const PASSWORD = 'e2e-only-password';
@@ -24,15 +26,17 @@ const options = { args: ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-bloc
 const browser = await chromium.launch({ channel: 'chrome', ...options }).catch(() => chromium.launch({ channel: 'msedge', ...options }));
 const problems = [];
 
-async function open(name, viewport, extra = {}) {
+/** With `mayDrop`, losing the connection is part of the plan, so the browser may complain about it. */
+async function open(name, viewport, { mayDrop = false, ...extra } = {}) {
   const context = await browser.newContext({ viewport, ...extra });
   // Stand-in for a picture on the internet.
-  await context.route('https://example.com/**', (route) => (route.request().url().includes('missing')
+  // Not where the connection drops: then the browser's own cache matters, and this would turn it off.
+  if (!mayDrop) await context.route('https://example.com/**', (route) => (route.request().url().includes('missing')
     ? route.fulfill({ status: 404 })
     : route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500"><rect width="800" height="500" fill="#7ec8ff"/><circle cx="620" cy="130" r="70" fill="#ffe14d"/><path d="M0 500 260 180 430 380 540 260 800 500Z" fill="#2f6b4f"/></svg>' })));
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(`${name}: script error: ${error.message}`));
-  page.on('console', (message) => { if (message.type() === 'error' && !/404/.test(message.text())) problems.push(`${name}: console: ${message.text()}`); });
+  page.on('console', (message) => { if (message.type() === 'error' && !/404/.test(message.text()) && !(mayDrop && /WebSocket|net::ERR_/.test(message.text()))) problems.push(`${name}: console: ${message.text()}`); });
   page.on('dialog', (dialog) => { problems.push(`${name}: a script ran an alert: ${dialog.message()}`); dialog.dismiss(); });
   return page;
 }
@@ -66,6 +70,7 @@ const inspect = (page) => page.evaluate(() => {
   for (const list of document.querySelectorAll('.names, .ranking')) {
     if (visible(list) && (list.scrollHeight > list.clientHeight + 1 || list.scrollWidth > list.clientWidth + 1)) found.push(`some of ${list.className} is hidden`);
   }
+  for (const card of document.querySelectorAll('.quiz-card')) if (card.scrollWidth > card.clientWidth + 1) found.push(`something sticks out of the card "${card.querySelector('h2').textContent}"`);
   if (!document.querySelector('dialog[open]')) {
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const [a, b] = [boxes[i], boxes[j]];
@@ -140,11 +145,17 @@ async function lowContrast(png, texts, scale) {
 }
 
 const measuring = [];
+let hasFailed = false;
 let shotNumber = 0;
 const began = Date.now();
 async function shot(page, name) {
   shotNumber += 1;
   const file = `${SHOTS}${String(shotNumber).padStart(2, '0')}-${name}.png`;
+  // Buttons and messages fade in and out. Half-way through they are hard to read, but only for a moment.
+  await page.evaluate(() => Promise.race([
+    Promise.allSettled(document.getAnimations().filter((move) => move instanceof CSSTransition && move.effect.getTiming().duration <= 400).map((move) => move.finished)),
+    new Promise((resolve) => setTimeout(resolve, 600)),
+  ]).then(() => null));
   const before = await listText(page);
   const png = await page.screenshot({ path: file });
   // The game does not wait for the camera. Words that came, went or moved meanwhile may not be in the picture.
@@ -153,7 +164,8 @@ async function shot(page, name) {
   if (process.env.TIMES) console.log(`${((Date.now() - began) / 1000).toFixed(1)}s ${name} (${texts.length} of ${before.length} texts)`);
   const note = (found) => found.forEach((problem) => problems.push(`${name}: ${problem}`));
   note(await inspect(page));
-  measuring.push(lowContrast(png, texts, 1).then(note)); // Runs on while the game continues.
+  // Runs on while the game continues. Once the test has failed, the browser closes and this may fail too.
+  measuring.push(lowContrast(png, texts, 1).then(note, (error) => { if (!hasFailed) problems.push(`${name}: ${error.message}`); }));
 }
 
 const PHONE = { width: 390, height: 844 };
@@ -194,6 +206,12 @@ async function drag(page, from, to, { x = 0.5, y = 0.5 } = {}) {
   await page.mouse.move(b.x + b.width * x + 2, b.y + b.height * y + 1, { steps: 2 });
 }
 
+/** Lets go, and waits until what was dragged has landed. */
+async function drop(page) {
+  await page.mouse.up();
+  await page.locator('.drag-ghost').waitFor({ state: 'detached' });
+}
+
 /** The builder: every kind of drag and drop, undo, themes, settings and the code panel. */
 async function checkBuilder() {
   const host = await open('builder', { width: 1600, height: 900 });
@@ -224,8 +242,7 @@ async function checkBuilder() {
   const cards = host.locator('.rail-item');
   await drag(host, cards.nth(0), cards.nth(2), { y: 0.8 });
   await host.screenshot({ path: `${SHOTS}admin-dragging-question.png` });
-  await host.mouse.up();
-  await host.waitForTimeout(300);
+  await drop(host);
   assert.deepEqual(await order(), ['Two?', 'Three?', 'One?']);
   await host.getByRole('button', { name: 'Move question 3' }).focus();
   await host.keyboard.press('ArrowUp');
@@ -233,8 +250,7 @@ async function checkBuilder() {
 
   // Drag a new block into the list, then undo and redo it.
   await drag(host, host.getByRole('button', { name: 'True or false' }), cards.nth(1), { y: 0.1 });
-  await host.mouse.up();
-  await host.waitForTimeout(300);
+  await drop(host);
   assert.deepEqual(await order(), ['Two?', 'New question', 'One?', 'Three?']);
   await host.keyboard.press('Control+z');
   assert.deepEqual(await order(), ['Two?', 'One?', 'Three?']);
@@ -249,8 +265,7 @@ async function checkBuilder() {
   // Escape puts things back.
   await drag(host, cards.nth(0), cards.nth(2), { y: 0.8 });
   await host.keyboard.press('Escape');
-  await host.mouse.up();
-  await host.waitForTimeout(250);
+  await drop(host);
   assert.deepEqual(await order(), ['Two?', 'One?', 'Three?']);
 
   // Reorder answers. The right answer has to follow.
@@ -260,8 +275,7 @@ async function checkBuilder() {
   assert.equal(await right(), 'a1');
   await drag(host, host.getByRole('button', { name: 'Move answer A', exact: true }), host.locator('.tile-edit').nth(3));
   await host.screenshot({ path: `${SHOTS}admin-dragging-answer.png` });
-  await host.mouse.up();
-  await host.waitForTimeout(300);
+  await drop(host);
   assert.deepEqual(await answers(), ['b1', 'c1', 'd1', 'a1']);
   assert.equal(await right(), 'a1');
   await host.getByRole('button', { name: 'Remove answer A' }).click();
@@ -392,15 +406,23 @@ async function dropFile(page, target, file) {
 /** The quiz as the browser has saved it. */
 async function savedQuiz(page, title) {
   if (await page.locator('.save-status').count()) await page.getByText('Saved in this browser').waitFor();
-  return page.evaluate((wanted) => new Promise((resolve) => {
+  return (await storedQuizzes(page)).find((quiz) => quiz.title === title);
+}
+function storedQuizzes(page) {
+  return page.evaluate(() => new Promise((resolve) => {
     const request = indexedDB.open('eternal-quiz');
     request.onsuccess = () => {
       const read = request.result.transaction('saved').objectStore('saved').get('quizzes');
-      read.onsuccess = () => { request.result.close(); resolve(read.result.find((quiz) => quiz.title === wanted)); };
+      read.onsuccess = () => { request.result.close(); resolve(read.result); };
     };
-  }), title);
+  }));
 }
-const loaded = (images) => images.evaluateAll((all) => all.every((image) => image.complete && image.naturalWidth > 0));
+/** Waits until these pictures are really there, for five seconds at most. */
+async function shows(images) {
+  const loaded = () => images.evaluateAll((all) => all.length > 0 && all.every((image) => image.complete && image.naturalWidth > 0));
+  for (let i = 0; i < 100 && !(await loaded()); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(await loaded(), `these pictures are shown: ${images}`);
+}
 
 /** Photos as answers: filling, dropping, reordering and playing them on the big screen and a phone. */
 async function checkPictureAnswers() {
@@ -435,8 +457,7 @@ async function checkPictureAnswers() {
   // Drag the photo itself, not just the dots. Its caption and the right answer have to come along.
   await drag(host, host.locator('.photo-area').nth(0), host.locator('.photo-tile').nth(2));
   await host.screenshot({ path: `${SHOTS}admin-dragging-photo.png` });
-  await host.mouse.up();
-  await host.waitForTimeout(300);
+  await drop(host);
   [question] = (await savedQuiz(host, 'Photo round')).questions;
   assert.deepEqual(question.pictures, [b, c, a, d]);
   assert.deepEqual([question.answers[2], question.correct], ['Old office', 2]);
@@ -466,8 +487,8 @@ async function checkPictureAnswers() {
   await host.locator('.main-action').click();
   await phone.locator('.answers.is-pictures').waitFor({ timeout: 10_000 });
   await host.waitForTimeout(900);
-  assert.ok(await loaded(host.locator('.answers .tile-picture')), 'all photos show on the big screen');
-  assert.ok(await loaded(phone.locator('.answers .tile-picture')), 'all photos show on the phone');
+  await shows(host.locator('.answers .tile-picture'));
+  await shows(phone.locator('.answers .tile-picture'));
   await shot(host, 'host-photo-answers');
   await shot(phone, 'phone-photo-answers');
   await phone.locator('.answer').nth(0).tap();
@@ -478,7 +499,7 @@ async function checkPictureAnswers() {
   await host.waitForTimeout(1300);
   await shot(host, 'host-photo-result');
   await phone.getByText('Not this time').waitFor();
-  assert.ok(await loaded(phone.locator('.right-answer .tile-picture')), 'the right photo shows on the phone');
+  await shows(phone.locator('.right-answer .tile-picture'));
   await phone.waitForTimeout(700);
   await shot(phone, 'phone-photo-result');
   [...crowd, silent].forEach((socket) => socket.disconnect());
@@ -648,6 +669,168 @@ async function checkOldQuizzes() {
   await host.context().close();
 }
 
+/** Quizzes saved online: made on one computer, there on the next, and safe through restarts and outages. */
+async function checkEverywhere() {
+  const github = await startGitHub();
+  const start = async (port, storage) => {
+    const app = createApp({ hostPassword: PASSWORD, storage });
+    app.httpServer.listen(port);
+    await once(app.httpServer, 'listening');
+    return app;
+  };
+  let app = await start(0, null); // First without online saving, the way it was before.
+  const { port } = app.httpServer.address();
+  const site = `http://localhost:${port}`;
+  const restart = async (storage = github.storage) => { await app.close(); app = await start(port, storage); };
+  const signInTo = async (page) => {
+    if (!page.url().startsWith(site)) await page.goto(`${site}/admin`);
+    await page.getByLabel('Host password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('heading', { name: 'Quizzes', exact: true }).waitFor();
+  };
+  const card = (page, title) => page.locator('.quiz-card', { has: page.getByRole('heading', { name: title, exact: true }) });
+  const titles = (page) => page.locator('.quiz-card h2').allTextContents();
+  const edit = (page, title) => card(page, title).getByRole('button', { name: 'Edit', exact: true }).click();
+  const online = (page) => page.locator('.save-status', { hasText: 'Saved online' }).waitFor();
+  const saved = (title) => Object.values(github.quizzes()).find((quiz) => quiz.title === title);
+
+  // The laptop has a quiz with photos from before.
+  const laptop = await open('laptop', { width: 1440, height: 900 }, { mayDrop: true });
+  await signInTo(laptop);
+  const photos = (await drawPhotos(laptop)).map((photo) => `data:${photo.mimeType};base64,${photo.buffer.toString('base64')}`);
+  await importFile(laptop, 'tour.json', { quizzes: [{
+    title: 'Office tour',
+    questions: [
+      { kind: 'pictures', text: 'Which view is from our roof?', answers: ['', '', 'Old office', ''], pictures: photos.slice(0, 4), correct: 2, timeLimit: 20 },
+      { kind: 'custom', answers: [], elements: [{ type: 'text', text: 'Half time', size: 6, x: 10, y: 18, w: 40, h: 8 }, { type: 'picture', image: photos[1], x: 60, y: 5, w: 35, h: 40 }] },
+    ],
+  }] });
+  await laptop.getByText('Quizzes are saved in this browser only').waitFor();
+
+  // Online saving is switched on. What was only on the laptop goes online by itself.
+  await restart();
+  await laptop.getByLabel('Host password').waitFor();
+  await signInTo(laptop);
+  await laptop.getByText('Quizzes are saved online').waitFor();
+  assert.deepEqual(await titles(laptop), ['Office general knowledge', 'Office tour']);
+  assert.equal(github.photos().length, 4);
+  await shot(laptop, 'admin-saved-online');
+
+  // Another computer: the same quizzes, with their photos, and no second example quiz.
+  const desk = await open('desk', { width: 1440, height: 900 }, { mayDrop: true });
+  await signInTo(desk);
+  assert.deepEqual(await titles(desk), ['Office general knowledge', 'Office tour']);
+  await shows(card(desk, 'Office tour').locator('.thumb-photos img'));
+  await edit(desk, 'Office tour');
+  await online(desk);
+  await shows(desk.locator('.canvas .photo-area img'));
+  await desk.getByLabel('Question text').fill('Which photo is from our own roof?');
+  await desk.getByLabel('Quiz title').fill('Office tour 2027');
+  await online(desk);
+  assert.equal(saved('Office tour 2027').questions[0].text, 'Which photo is from our own roof?');
+  assert.match(saved('Office tour 2027').questions[0].pictures[2], /^\/picture\/[0-9a-f]{32}$/, 'photos are kept as links');
+
+  // The laptop follows by itself, in the list and in the builder. Undo works there too.
+  await card(laptop, 'Office tour 2027').waitFor();
+  await edit(laptop, 'Office tour 2027');
+  assert.equal(await laptop.getByLabel('Question text').inputValue(), 'Which photo is from our own roof?');
+  await desk.getByLabel('Question text').fill('Which one is our roof?');
+  await laptop.getByText('This quiz was changed on another computer. You see the newest version.').waitFor();
+  assert.equal(await laptop.getByLabel('Question text').inputValue(), 'Which one is our roof?');
+  await shot(laptop, 'admin-changed-elsewhere');
+  await laptop.getByRole('button', { name: 'Undo' }).click();
+  assert.equal(await laptop.getByLabel('Question text').inputValue(), 'Which photo is from our own roof?');
+  await online(laptop);
+
+  // Both change it while the laptop has no connection. Nobody's work is lost.
+  await laptop.context().setOffline(true);
+  await laptop.getByLabel('Question text').fill('Changed on the train');
+  await laptop.locator('#connecting').waitFor({ timeout: 25_000 });
+  await desk.getByLabel('Question text').fill('Changed at the desk');
+  await online(desk);
+  await laptop.context().setOffline(false);
+  await laptop.locator('#connecting').waitFor({ state: 'hidden', timeout: 15_000 });
+  await laptop.getByText('Both versions are kept').waitFor();
+  assert.equal(await laptop.getByLabel('Question text').inputValue(), 'Changed on the train');
+  await online(laptop);
+  assert.equal(saved('Office tour 2027').questions[0].text, 'Changed at the desk');
+  assert.equal(saved('Office tour 2027 (my version)').questions[0].text, 'Changed on the train');
+
+  // GitHub is down for a while. The builder says so, keeps the change, and saves it later.
+  github.fail({ status: 503, only: (call) => call.startsWith('POST') });
+  await desk.getByLabel('Question text').fill('Changed during the outage');
+  await desk.locator('.save-status.is-bad', { hasText: 'Saved in this browser only. GitHub has a problem at the moment (503).' }).waitFor();
+  await shot(desk, 'admin-not-online');
+  await desk.getByRole('button', { name: 'Back to all quizzes' }).click();
+  await desk.getByText('Quizzes are saved in this browser only for now.').waitFor();
+  await shot(desk, 'admin-not-online-list');
+  github.fail(null);
+  await desk.getByText('Quizzes are saved online').waitFor({ timeout: 25_000 });
+  assert.equal(saved('Office tour 2027').questions[0].text, 'Changed during the outage');
+
+  // After a restart a third browser starts a game. Phones get the photos.
+  await restart();
+  const hall = await open('hall', { width: 1920, height: 1080 });
+  await signInTo(hall);
+  await openLobby(hall, 'Office tour 2027 (my version)');
+  const code = (await hall.locator('.ticket .code').innerText()).replace(/\s/g, '');
+  const phone = await open('phone 6', PHONE, { hasTouch: true, isMobile: true });
+  await phone.goto(`${site}/?code=${code}`);
+  await phone.getByLabel('Nickname').fill('Maya');
+  await phone.getByRole('button', { name: 'Join game' }).tap();
+  await phone.getByText("You're in").waitFor();
+  await hall.locator('.main-action').click();
+  await phone.locator('.screen-answers').waitFor({ timeout: 10_000 });
+  await shows(phone.locator('.screen-answers img'));
+  await shows(hall.locator('.live img[src^="/picture/"]'));
+
+  // An export made on a computer that never had the photos still has them inside.
+  await signInTo(desk);
+  const [file] = await Promise.all([desk.waitForEvent('download'), card(desk, 'Office tour 2027').getByRole('button', { name: /^Export/ }).click()]);
+  const exported = JSON.parse(await readFile(await file.path(), 'utf8')).quizzes[0];
+  assert.deepEqual(exported.questions[0].pictures, photos.slice(0, 4), 'exactly the photos that were put in');
+
+  // Deleted on one computer, gone on the other. After signing out nothing is left in the browser.
+  await signInTo(laptop);
+  await card(desk, 'Office tour 2027 (my version)').getByRole('button', { name: /^Delete/ }).click();
+  await desk.getByText('It is deleted on every computer.').waitFor();
+  await desk.getByRole('button', { name: 'Delete quiz' }).click();
+  await card(laptop, 'Office tour 2027 (my version)').waitFor({ state: 'detached' });
+  assert.equal(saved('Office tour 2027 (my version)'), undefined);
+  await desk.getByRole('button', { name: 'Sign out' }).click();
+  await desk.getByLabel('Host password').waitFor();
+  assert.deepEqual(await storedQuizzes(desk), []);
+  await signInTo(desk);
+  assert.deepEqual(await titles(desk), ['Office general knowledge', 'Office tour 2027']);
+
+  // Somebody deleted the repository and made a new one. The quizzes go there from any browser that has them.
+  github.startOver();
+  await restart();
+  await signInTo(laptop);
+  await laptop.getByText('Quizzes are saved online').waitFor();
+  assert.deepEqual(await titles(laptop), ['Office general knowledge', 'Office tour 2027']);
+  assert.deepEqual(Object.values(github.quizzes()).map(({ title }) => title).sort(), ['Office general knowledge', 'Office tour 2027']);
+  assert.equal(github.photos().length, 4);
+
+  // One photo is gone for good. The rest of the quiz is still saved, and the host hears what is missing.
+  github.edit({ [`pictures/${saved('Office tour 2027').questions[0].pictures[3].slice(9)}.${photos[3].match(/image\/(\w+)/)[1]}`]: undefined });
+  assert.equal(github.photos().length, 3);
+  await restart();
+  const cafe = await open('cafe', { width: 1440, height: 900 }, { mayDrop: true });
+  await signInTo(cafe);
+  await edit(cafe, 'Office tour 2027');
+  await cafe.getByLabel('Question text').fill('Which of these is our roof?');
+  await cafe.getByText('1 photo in "Office tour 2027" could not be found any more. Please add it again.').waitFor();
+  await online(cafe);
+  assert.equal(await cafe.getByRole('button', { name: 'Add photo D' }).count(), 1, 'an empty place to drop it again');
+  assert.deepEqual(saved('Office tour 2027').questions[0].pictures.map(Boolean), [true, true, true, false]);
+  assert.equal(saved('Office tour 2027').questions[0].text, 'Which of these is our roof?');
+
+  await Promise.all([cafe, laptop, desk, hall, phone].map((page) => page.context().close()));
+  await app.close();
+  await github.stop();
+}
+
 /** A very full lobby: removing a player, and the same screen on a small laptop. */
 async function checkLobby() {
   const host = await open('lobby host', { width: 1920, height: 1080 });
@@ -706,7 +889,7 @@ async function checkSignalLoss() {
   const host = connect(url, { forceNew: true, transports: ['websocket'] });
   await host.emitWithAck('host:login', { password: PASSWORD });
   const { state } = await host.emitWithAck('host:create', { quiz: quizFile });
-  const phone = await open('phone 3', PHONE, { hasTouch: true, isMobile: true });
+  const phone = await open('phone 3', PHONE, { hasTouch: true, isMobile: true, mayDrop: true });
   await phone.goto(`${url}/?code=${state.code}`);
   await phone.getByLabel('Nickname').fill('Traveller');
   await phone.getByRole('button', { name: 'Join game' }).tap();
@@ -816,11 +999,11 @@ async function playGame() {
   await phase(ana, '.screen-answers');
   await host.waitForTimeout(900);
   await shot(host, 'host-answers-two');
-  await shot(ana, 'phone-answers-two');
-  await ana.setViewportSize({ width: 320, height: 568 });
-  await shot(ana, 'phone-answers-small');
-  await ana.setViewportSize(PHONE);
-  await ana.getByRole('button', { name: 'True' }).tap();
+  await ana.getByRole('button', { name: 'True' }).tap(); // First, because there are only 10 seconds.
+  await shot(ben, 'phone-answers-two');
+  await ben.setViewportSize({ width: 320, height: 568 });
+  await shot(ben, 'phone-answers-small');
+  await ben.setViewportSize(PHONE);
   await host.locator('.clock.is-urgent').waitFor();
   await shot(host, 'host-last-seconds');
   await ben.getByRole('button', { name: 'True' }).tap();
@@ -866,15 +1049,29 @@ async function playGame() {
 }
 
 try {
-  const parts = { playGame, checkBuilder, checkPictureAnswers, checkCustomSlide, checkOldQuizzes, checkLobby, checkLongText, checkSignalLoss };
+  const parts = { playGame, checkEverywhere, checkCustomSlide, checkBuilder, checkPictureAnswers, checkLongText, checkSignalLoss, checkLobby, checkOldQuizzes };
   // ONLY=checkBuilder runs a single part while working on it. Separate several with commas.
   const only = process.env.ONLY?.split(',');
-  await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(([, run]) => run()));
+  const chosen = Object.entries(parts).filter(([name]) => !only || only.includes(name));
+  // The full game takes the longest and runs beside the others. They take turns, because too many pages
+  // drawing 3D at once make the browser itself stall.
+  const inTurn = limit(3);
+  await Promise.all(chosen.map(([, run]) => (run === playGame ? run() : inTurn(run))));
   await Promise.all(measuring);
 } catch (error) {
+  hasFailed = true;
   problems.push(error.stack);
   for (const [i, context] of browser.contexts().entries()) {
-    for (const page of context.pages()) await page.screenshot({ path: `${SHOTS}failed-${i}.png` }).catch(() => {});
+    for (const page of context.pages()) {
+      // Where each page was when it happened. The one that is stuck usually stands out.
+      const state = page.evaluate(() => {
+        const loading = performance.getEntriesByType('resource').filter((entry) => !entry.responseEnd).map((entry) => entry.name);
+        return [document.readyState, document.getElementById('app')?.className || 'nothing shown', document.querySelector('#connecting')?.hidden ? 'connected' : 'not connected', ...loading].join(', ');
+      });
+      const words = await Promise.race([state, new Promise((resolve) => setTimeout(resolve, 3000, 'does not respond'))]).catch((problem) => problem.message.split('\n')[0]);
+      problems.push(`page ${i}, ${page.url().replace(/^http:\/\/localhost:\d+/, '')}: ${words}`);
+      await page.screenshot({ path: `${SHOTS}failed-${i}.png`, timeout: 5000 }).catch(() => {});
+    }
   }
 }
 

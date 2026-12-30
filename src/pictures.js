@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 const linkTo = (key) => `/picture/${key}`;
-const keyOf = (link) => link.slice('/picture/'.length);
+export const keyOf = (link) => link.slice('/picture/'.length);
 export const isPictureLink = (image) => /^\/picture\/[0-9a-f]{32}$/.test(image);
 
 /**
@@ -28,12 +28,25 @@ export class PictureStore {
       return { link: linkTo(key) };
     }
     const [, type, text] = dataUrl.match(/^data:(image\/[a-z]+);base64,(.*)$/);
-    const data = Buffer.from(text, 'base64');
-    if (this.#bytes + data.length > this.maxBytes) this.sweep(0);
-    if (this.#bytes + data.length > this.maxBytes) return { error: 'There is no room for more pictures on the server. End a game you no longer need, then try again.' };
-    this.#pictures.set(key, { type, data, users: new Set(), added: this.now() });
-    this.#bytes += data.length;
+    if (!this.put(key, type, Buffer.from(text, 'base64')).kept) return { error: 'There is no room for more pictures on the server. End a game you no longer need, then try again.' };
     return { link: linkTo(key) };
+  }
+
+  /** Keeps a picture whose key is already known. Without room for it, the picture comes back but is not kept. */
+  put(key, type, data) {
+    if (this.#bytes + data.length > this.maxBytes) this.sweep(0);
+    if (this.#bytes + data.length > this.maxBytes) return { type, data, kept: false };
+    const picture = { type, data, kept: true, users: new Set(), added: this.now() };
+    this.#pictures.set(key, picture);
+    this.#bytes += data.length;
+    return picture;
+  }
+
+  /** Whether a picture is here. One that is asked about is about to be used, so it stays a while longer. */
+  has(key) {
+    const picture = this.#pictures.get(key);
+    if (picture) picture.added = this.now();
+    return Boolean(picture);
   }
 
   get(key) { return this.#pictures.get(key); }
