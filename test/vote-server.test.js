@@ -116,7 +116,7 @@ test('40 phones and 17 questions: the winners are right, and nothing gives them 
   // The backup is made in the background, so only its number and its contents are checked, not the moment it arrives.
   const backups = (log) => log.filter(({ event }) => event === 'backup');
   const plain = (log) => log.filter(({ event }) => event !== 'backup').map(({ event, data }) => {
-    const { token, votes, ...rest } = data ?? {};
+    const { token, open, ...rest } = data ?? {};
     const view = rest.state ?? rest;
     if (view.podium) assert.match(view.phase, /^(podium|starPodium)$/);
     const { code, podium, elapsedMs, ...seen } = view;

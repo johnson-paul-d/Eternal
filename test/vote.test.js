@@ -177,7 +177,7 @@ test('random votes always match an independent count', () => {
 
 test('the set-up is tidied, and problems are explained', () => {
   const good = { title: ' Awards ', names: ['  bala ', '', 'Asha\u202e', 'chitra  k'], questions: ['Who  sings best?', '   '] };
-  assert.deepEqual(checkSetup(good), { title: 'Awards', names: ['Asha', 'bala', 'chitra k'], questions: ['Who sings best?'] });
+  assert.deepEqual(checkSetup(good), { title: 'Awards', names: ['bala', 'Asha', 'chitra k'], questions: ['Who sings best?'] }, 'in the order they were typed');
   const pasted = checkSetup({ title: 'A', names: ['1. Asha', '2) Bala', '\u2022 Chitra', '- Dev'], questions: ['10. Who sings best?', '2 truths and a lie: who wins?'] });
   assert.deepEqual([pasted.names, pasted.questions], [['Asha', 'Bala', 'Chitra', 'Dev'], ['Who sings best?', '2 truths and a lie: who wins?']], 'numbers and bullets from a pasted list');
   const bad = (change, words) => assert.match(checkSetup({ ...good, ...change }).error, words);

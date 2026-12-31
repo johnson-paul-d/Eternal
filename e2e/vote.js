@@ -1,6 +1,7 @@
 // Plays a whole vote in a real browser: the host at 1920x1080, two phones at 390x844 and 360x640, and 38
-// more over plain connections. In the middle of it the server restarts. Saves a screenshot of every
-// screen, and fails if a winner is wrong or anything is cut off, covered, too small or hard to read.
+// more over plain connections. In the middle of it the server restarts, and prepared votes have to be
+// there on every computer. Saves a screenshot of every screen, and fails if a winner is wrong or anything
+// is cut off, covered, too small or hard to read.
 //   npm run e2e:vote
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -9,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { io as connect } from 'socket.io-client';
 import { createApp } from '../src/app.js';
+import { startGitHub } from '../test/fake-github.js';
 
 const SHOTS = fileURLToPath(new URL('./screenshots-vote/', import.meta.url));
 await rm(SHOTS, { recursive: true, force: true });
@@ -16,8 +18,9 @@ await mkdir(SHOTS, { recursive: true });
 const PASSWORD = 'e2e-only-password';
 const CROWD = 40;
 
+const github = await startGitHub(); // A stand-in, so nothing real is touched.
 async function start(port = 0) {
-  const app = createApp({ hostPassword: PASSWORD });
+  const app = createApp({ hostPassword: PASSWORD, storage: github.storage });
   app.httpServer.listen(port);
   await once(app.httpServer, 'listening');
   return app;
@@ -123,7 +126,7 @@ const inspect = (page) => page.evaluate(() => {
     const box = mark.getBoundingClientRect();
     for (const { left, top, right, bottom, size, label } of texts) if (Math.min(right, box.right) - Math.max(left, box.left) > 2 && Math.min(bottom, box.bottom) - Math.max(top, box.top) > size * 0.3) found.push(`the logo runs into ${label}`);
   }
-  if (document.querySelector('.vote-setup') && !document.querySelector('.vote-setup .game-list') && document.querySelector('.vote-setup footer').getBoundingClientRect().bottom > innerHeight) found.push('"Create vote" is below the edge of the screen');
+  if (document.querySelector('.vote-setup footer')?.getBoundingClientRect().bottom > innerHeight) found.push('"Save vote" is below the edge of the screen');
   for (const row of document.querySelectorAll('.person')) if (row.offsetHeight && row.offsetHeight < 48) found.push(`the row of "${row.textContent}" is only ${row.offsetHeight}px high`);
   const plain = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
   const paint = (colour) => { plain.clearRect(0, 0, 1, 1); plain.fillStyle = colour; plain.fillRect(0, 0, 1, 1); return [...plain.getImageData(0, 0, 1, 1).data]; };
@@ -190,9 +193,11 @@ try {
   await shot(host, 'host-sign-in');
   const signIn = async () => { await host.getByLabel('Host password').fill(PASSWORD); await host.getByRole('button', { name: 'Sign in' }).click(); };
   await signIn();
-  await host.getByRole('heading', { name: 'New vote' }).waitFor();
+  await host.getByText('No votes yet').waitFor();
+  await shot(host, 'host-votes-empty');
+  await host.getByRole('button', { name: 'New vote' }).click();
   await shot(host, 'host-set-up-empty');
-  await host.getByRole('button', { name: 'Create vote' }).click();
+  await host.getByRole('button', { name: 'Save vote' }).click();
   await host.getByText('Enter a title.').waitFor();
   await host.getByLabel('Title').fill('Eternal Awards');
   await host.getByLabel('Names, one per line').fill(`${NAMES.join('\n')}\n\n  asha raman `);
@@ -201,11 +206,33 @@ try {
   await shot(host, 'host-set-up-duplicate');
   await host.getByLabel('Names, one per line').fill(NAMES.join('\n'));
   await host.reload();
+  await host.getByRole('button', { name: 'New vote' }).click();
   await host.getByText(`${NAMES.length} names`).waitFor();
   await host.getByText('17 questions').waitFor();
   assert.equal(await host.getByLabel('Title').inputValue(), 'Eternal Awards', 'what was typed survives a refresh');
   await shot(host, 'host-set-up');
-  await host.getByRole('button', { name: 'Create vote' }).click();
+  await host.getByRole('button', { name: 'Save vote' }).click();
+  await host.getByText('"Eternal Awards" is saved.').waitFor();
+  await shot(host, 'host-votes');
+
+  // ---- The same votes on another computer, with a smaller screen ----
+  const second = await open('second host', { width: 1366, height: 700 });
+  await second.goto(`${url}/vote/host`);
+  await second.getByLabel('Host password').fill(PASSWORD);
+  await second.getByRole('button', { name: 'Sign in' }).click();
+  await second.getByText('17 questions, 45 names').waitFor();
+  await second.getByRole('button', { name: 'Edit' }).click();
+  assert.deepEqual((await second.getByLabel('Names, one per line').inputValue()).split('\n'), NAMES, 'in the order they were typed');
+  assert.deepEqual((await second.getByLabel('Questions, one per line').inputValue()).split('\n'), QUESTIONS);
+  await second.getByLabel('Title').fill('Eternal Awards 2026');
+  await second.getByText('Not saved yet.').waitFor();
+  await shot(second, 'host-second-edit');
+  await second.getByRole('button', { name: 'Undo changes' }).click();
+  assert.equal(await second.getByLabel('Title').inputValue(), 'Eternal Awards');
+  await second.getByLabel('Title').fill('Eternal Awards 2026');
+  await second.getByRole('button', { name: 'Save vote' }).click();
+  await host.getByRole('heading', { name: 'Eternal Awards 2026' }).waitFor(); // The first computer sees it by itself.
+  await host.getByRole('button', { name: 'Open the lobby' }).click();
   await host.getByText('Waiting for phones').waitFor();
   await host.locator('.qr[src^="data:"]').waitFor();
   await shot(host, 'host-lobby-empty');
@@ -251,7 +278,7 @@ try {
     if (q < 2) await Promise.all([shot(host, `host-question-${q + 1}`), shot(tall, `phone-question-${q + 1}`), shot(small, `small-phone-question-${q + 1}`)]);
     if (q === 0) {
       // Finding a name, changing one's mind, and coming back after a refresh.
-      assert.equal(await tall.locator('.person').count(), NAMES.length);
+      assert.deepEqual(await tall.locator('.person .name').allTextContents(), NAMES, 'the names in the order of the host');
       await tall.getByLabel('Search a name').fill('jose');
       assert.deepEqual(await tall.locator('.people li:visible .name').allTextContents(), ['José Teixeira'], 'without the accent');
       await tall.getByLabel('Search a name').press('Enter');
@@ -276,11 +303,8 @@ try {
     if (q === 3) {
       await host.reload();
       await host.getByText('All 40 have voted').waitFor();
-      // The laptop dies: another computer, with a smaller screen, takes over.
-      const second = await open('second host', { width: 1366, height: 768 });
-      await second.goto(`${url}/vote/host`);
-      await second.getByLabel('Host password').fill(PASSWORD);
-      await second.getByRole('button', { name: 'Sign in' }).click();
+      // The laptop dies: the other computer takes over.
+      await second.reload();
       await second.getByText('Voting on question 4 of 17, 40 phones').waitFor();
       await shot(second, 'host-second-computer');
       await second.getByRole('button', { name: 'Open big screen' }).click();
@@ -373,9 +397,15 @@ try {
   await host.getByRole('dialog').getByRole('button', { name: 'End vote' }).click();
   await Promise.all(pages.map((page) => page.getByText('Thank you for voting').waitFor()));
   await shot(tall, 'phone-end');
-  await host.getByRole('heading', { name: 'New vote' }).waitFor();
   assert.equal(await host.evaluate(() => localStorage.getItem('vote.backup')), null, 'the backup is gone as well');
-  assert.match(await host.getByLabel('Questions, one per line').inputValue(), /snacks/, 'the set-up is still there for another round');
+  await host.getByText('17 questions, 45 names').waitFor(); // Ready for another round, also after the restart.
+  assert.equal(await host.getByText('Open now').count(), 0);
+  await host.getByRole('button', { name: 'Delete Eternal Awards 2026' }).click();
+  await host.getByText('It is deleted on every computer.').waitFor();
+  await shot(host, 'host-delete');
+  await host.getByRole('dialog').getByRole('button', { name: 'Delete vote' }).click();
+  await host.getByText('No votes yet').waitFor();
+  assert.equal(github.attachments.size, 0);
 } catch (error) {
   problems.push(error.stack);
   for (const [i, page] of browser.contexts().flatMap((context) => context.pages()).entries()) await page.screenshot({ path: `${SHOTS}failed-${i}.png`, timeout: 5000 }).catch(() => {});
@@ -384,6 +414,7 @@ try {
 crowd.forEach((socket) => socket.disconnect());
 await browser.close();
 await app.close();
+await github.stop();
 if (problems.length) {
   console.error(`FAILED\n- ${[...new Set(problems)].join('\n- ')}`);
   process.exit(1);

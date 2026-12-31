@@ -131,13 +131,14 @@ A separate feature for fun awards, such as "Who always brings the best snacks?" 
 - Colleagues open: `https://YOUR-APP.onrender.com/vote`
 
 1. Plug in the laptop. Open the host page and sign in with the same password as the quiz.
-2. Type a title. Paste the names into the left box and the questions into the right box, one per line. Press **Create vote**.
-3. Colleagues scan the QR code or type the code. They give no name. When everyone is in, press **Start**.
-4. The screen shows how many have voted. Press **Next question** to close the question and open the next one. Until then, people can change their vote.
-5. After the last question, press **Finish voting**. This is a good moment for a break.
-6. Press **Start the reveal**, and then **Reveal** for each question: third place, second place, and the winner. **Show the winner** skips ahead.
-7. The last award is the star of the night, for the most votes across all questions.
-8. Press **End vote** when you are done. This deletes all votes and results.
+2. Press **New vote** and type a title. Paste the names into the left box and the questions into the right box, one per line. Press **Save vote**. Phones show the names in the same order.
+3. Your vote is now in the list, on every computer where you sign in. **Edit** changes it. Press **Open the lobby** to start.
+4. Colleagues scan the QR code or type the code. They give no name. When everyone is in, press **Start**.
+5. The screen shows how many have voted. Press **Next question** to close the question and open the next one. Until then, people can change their vote.
+6. After the last question, press **Finish voting**. This is a good moment for a break.
+7. Press **Start the reveal**, and then **Reveal** for each question: third place, second place, and the winner. **Show the winner** skips ahead.
+8. The last award is the star of the night, for the most votes across all questions.
+9. Press **End vote** when you are done. This deletes all votes and results. The names and questions stay in your list for another time.
 
 **Good to know**
 
@@ -145,8 +146,10 @@ A separate feature for fun awards, such as "Who always brings the best snacks?" 
 - Every phone has one vote per question. Since nobody gives a name, people can vote for themselves.
 - With a tie, all winners are shown.
 - If the app restarts, sign in again on the same laptop. The vote carries on where it was, and the phones come back by themselves.
+- If the laptop dies, sign in on another computer. The open vote is at the top of the list.
 - A vote ends by itself after 12 hours without activity.
-- Names and questions stay in your browser and in the running app. If your repository is public, never write them into its files.
+- Saved votes are kept in the same private GitHub repository as your quizzes, and need the same `QUIZ_STORAGE_KEY`. On GitHub they are under **Releases**, in "Saved votes". They hold names and questions, never results. Without the key, they last until the app restarts.
+- If the repository with the app's code is public, never write real names or questions into its files.
 
 ## Good to know
 
@@ -218,5 +221,5 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 - `public/`: the player and admin pages. `builder.js` is the quiz builder, `slide-editor.js` the custom slides, and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
 - `src/library.js`, `src/github.js`: quizzes saved online. In the browser, `quizzes.js` holds the list, `online.js` sends and fetches, and `merge.js` decides what happens when both sides changed.
 - `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it. `src/posters.js` and `saved.js` keep finished posters.
-- `src/vote.js`, `src/vote-server.js`, `public/vote/`: voting. `vote.js` holds the rules, `phone.js` is the page on the phones, and `screen.js` the big screen.
+- `src/vote.js`, `src/vote-server.js`, `public/vote/`: voting. `vote.js` holds the rules, `phone.js` is the page on the phones, and `screen.js` the big screen. `src/vote-shelf.js` keeps prepared votes online.
 - `test/`, `scripts/`, `e2e/`: the checks above. `docs/release-readiness.md` says what was checked before the event, and what was not.

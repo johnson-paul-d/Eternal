@@ -1,11 +1,11 @@
-// The host's page: sign in, set up a vote, and open it on the big screen.
+// The host's page: sign in, prepare votes, and open one on the big screen.
 import { stage as studio } from '/js/stage3d.js';
-import { applyTheme, confirmBox, h, logo, markSlot, notice, plural, storage } from '/js/ui.js';
+import { applyTheme, confirmBox, glyph, h, logo, markSlot, notice, plural, storage } from '/js/ui.js';
 import { connectToVote, spaced } from './common.js';
 import { openScreen } from './screen.js';
 
 const SESSION = 'vote.host'; // { token, code }
-const DRAFT = 'vote.draft'; // what was typed into the set-up
+const DRAFT = 'vote.draft'; // what was typed into the form, but not saved yet
 const BACKUP = 'vote.backup'; // { code, sealed }: only the server can open it
 const page = document.documentElement;
 const app = document.getElementById('app');
@@ -13,8 +13,11 @@ const { socket, ask } = connectToVote();
 
 let session = storage.get(SESSION) ?? {};
 let openVotes = [];
+let saved = null; // the votes saved online, once they are here
+let isOnline = true;
+let trouble = ''; // why the saved votes cannot be shown
 let screen = null; // the big screen, while a vote is on it
-let view = null; // 'login', 'setup' or 'screen'
+let view = null; // 'login', 'votes', 'form' or 'screen'
 
 function remember(changes) {
   session = { ...session, ...changes };
@@ -35,19 +38,20 @@ socket.on('connect', async () => {
     showLogin(session.code && storage.get(BACKUP)?.code === session.code ? 'The app restarted. Sign in again, and the vote carries on where it was.' : '');
     return;
   }
-  openVotes = reply.votes;
+  openVotes = reply.open;
   if (session.code) await enter(session.code);
-  else if (view !== 'setup') showSetup();
+  else if (view !== 'form') showVotes(); // Whatever is being typed stays.
 });
 socket.on('state', (state) => { if (state.code === session.code) screen?.update(state); });
 socket.on('backup', (backup) => { if (!session.code || backup.code === session.code) storage.set(BACKUP, backup); });
+socket.on('votes', () => { if (view === 'votes') showVotes(); }); // Changed on another computer.
 socket.on('ended', ({ code }) => {
   openVotes = openVotes.filter((vote) => vote.code !== code);
   if (code !== session.code) return;
   closeScreen();
   remember({ code: null });
   storage.remove(BACKUP);
-  showSetup();
+  showVotes();
 });
 
 // A free server goes to sleep when nobody visits, and a laptop does when nobody touches it. Neither
@@ -77,78 +81,146 @@ function showLogin(message = '') {
       button.disabled = false;
       if (!reply.ok) { problem.textContent = reply.error; password.select(); return; }
       remember({ token: reply.token });
-      openVotes = reply.votes;
+      openVotes = reply.open;
       if (session.code) await enter(session.code);
-      else showSetup();
+      else showVotes();
     },
   }, h('label', { htmlFor: 'password' }, 'Host password'), password, problem, button)), slot);
   studio.mood('show', slot);
   password.focus();
 }
 
-// ---- Set up --------------------------------------------------------------------------------------
+// ---- Your votes ----------------------------------------------------------------------------------
 
 const lines = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean);
 const STEPS = { lobby: 'Waiting to start', voted: 'All votes are in', star: 'Showing the winners', starPodium: 'Finished' };
 const where = ({ phase, number, count }) => STEPS[phase] ?? `${phase === 'voting' ? 'Voting on question' : 'Showing the winner of question'} ${number} of ${count}`;
 
-function showSetup() {
-  view = 'setup';
+function enterAdmin(name) {
+  view = name;
   page.classList.add('is-admin');
   applyTheme(page, { preset: 'porcelain' });
   studio.mood('off');
-  const draft = { title: '', names: '', questions: '', ...storage.get(DRAFT) };
-  const box = (id, placeholder) => h('textarea', { id, rows: 14, spellcheck: id === 'questions', placeholder, value: draft[id], oninput: keep });
+  app.className = 'vote-setup';
+}
+
+/** The votes that are open now, and the ones saved online. They are the same wherever the host signs in. */
+async function showVotes() {
+  enterAdmin('votes');
+  paintVotes();
+  const reply = await ask('host:votes', {}, 45_000);
+  if (reply.signedOut) { socket.disconnect().connect(); return; }
+  trouble = reply.trouble ?? (reply.ok ? '' : reply.error);
+  if (reply.ok) { openVotes = reply.open; saved = reply.saved ?? saved; isOnline = reply.isOnline; }
+  if (view === 'votes') paintVotes();
+}
+
+function paintVotes() {
+  const note = saved === null || trouble ? '' : isOnline ? 'Votes are saved online. They are here wherever you sign in.' : 'There is no online storage here, so votes last until the app restarts.';
+  app.replaceChildren(
+    h('header', {}, logo(), h('div', { class: 'page-head' }, h('h1', {}, 'Votes'), h('button', { class: 'button', onclick: () => showForm() }, glyph('plus'), 'New vote')),
+      h('p', {}, 'Everyone picks one colleague for each question. You reveal the winners at the end.')),
+    openVotes.length > 0 ? h('section', {}, h('h2', { class: 'heading' }, 'Open now'), h('ul', { class: 'game-list' }, openVotes.map((vote) => h('li', {},
+      h('strong', { class: 'game-code' }, spaced(vote.code)),
+      h('div', { class: 'grow' }, h('h2', {}, vote.title), h('p', {}, `${where(vote)}, ${plural(vote.phones, 'phone')}`)),
+      h('button', { class: 'button quiet', onclick: () => endVote(vote) }, 'End'),
+      h('button', { class: 'button', onclick: () => enter(vote.code) }, 'Open big screen'))))) : '',
+    h('section', {}, h('h2', { class: 'heading' }, 'Saved'),
+      trouble && h('p', { class: 'problem', role: 'alert' }, `Your saved votes cannot be shown right now. ${trouble} `, h('button', { class: 'link', onclick: showVotes }, 'Try again')),
+      saved?.length ? h('ul', { class: 'game-list' }, saved.map(savedVote))
+        : !trouble && (saved ? h('div', { class: 'empty' }, h('h2', {}, 'No votes yet'), h('p', {}, 'Choose New vote and paste your names and questions.')) : h('p', { class: 'page-note' }, 'Getting your votes.'))),
+    h('p', { class: 'page-note', role: 'status' }, note));
+}
+
+function savedVote(vote) {
+  const start = h('button', {
+    class: 'button',
+    onclick: async () => {
+      start.disabled = true;
+      const reply = await ask('host:create', vote);
+      start.disabled = false;
+      if (!reply.ok) { notice(reply.error); return; }
+      remember({ code: reply.state.code });
+      showScreen(reply.state);
+    },
+  }, 'Open the lobby');
+  return h('li', {},
+    h('div', { class: 'grow' }, h('h2', {}, vote.title), h('p', {}, `${plural(vote.questions.length, 'question')}, ${plural(vote.names.length, 'name')}`)),
+    h('button', { class: 'icon-button', title: 'Delete', 'aria-label': `Delete ${vote.title}`, onclick: () => discard(vote) }, glyph('trash')),
+    h('button', { class: 'button quiet', onclick: () => showForm(vote) }, 'Edit'), start);
+}
+
+async function endVote({ code, title }) {
+  if (!(await confirmBox(`End "${title}" for everyone? All its votes are deleted.`, 'End vote'))) return;
+  const reply = await ask('host:end', { code });
+  if (!reply.ok) notice(reply.error);
+  showVotes();
+}
+async function discard({ id, title }) {
+  if (!(await confirmBox(`Delete "${title}"? It is deleted on every computer.`, 'Delete vote'))) return;
+  const reply = await ask('host:discard', { id }, 45_000);
+  if (!reply.ok) notice(reply.error);
+  showVotes();
+}
+
+// ---- Preparing a vote ----------------------------------------------------------------------------
+
+/** The form for a new vote, or for changing a saved one. What is typed survives a refresh until it is saved. */
+function showForm(vote = null) {
+  enterAdmin('form');
+  const id = vote?.id;
+  const kept = storage.get(DRAFT);
+  const original = { title: vote?.title ?? '', names: vote?.names.join('\n') ?? '', questions: vote?.questions.join('\n') ?? '' };
+  const draft = kept && kept.id === id ? { ...original, ...kept } : original;
+  const box = (name, placeholder) => h('textarea', { id: name, spellcheck: name === 'questions', placeholder, value: draft[name], oninput: keep });
   const title = h('input', { id: 'title', autocomplete: 'off', placeholder: 'Eternal Awards', value: draft.title, oninput: keep });
   const names = box('names', 'Asha Raman\nBala Krishnan\nChitra Iyer');
   const questions = box('questions', 'Who always brings the best snacks?\nWho would survive longest on a desert island?');
   const [nameCount, questionCount] = [h('span', { class: 'amount' }), h('span', { class: 'amount' })];
   const problem = h('p', { class: 'problem', role: 'alert' });
-  const button = h('button', { class: 'button' }, 'Create vote');
+  const note = h('p', { class: 'page-note' });
+  const undo = h('button', { class: 'button quiet', type: 'button', onclick: () => { storage.remove(DRAFT); showForm(vote); } }, 'Undo changes');
+  const button = h('button', { class: 'button' }, 'Save vote');
 
-  function keep() {
-    storage.set(DRAFT, { title: title.value, names: names.value, questions: questions.value });
+  function paint() {
     const people = lines(names.value);
     nameCount.textContent = plural(people.length, 'name');
     questionCount.textContent = plural(lines(questions.value).length, 'question');
     const keys = people.map((name) => name.toLowerCase());
     const twice = people.find((_, i) => keys.indexOf(keys[i]) !== i);
     problem.textContent = twice ? `"${twice}" is in the list twice. Delete one, or add an initial if they are two people.` : '';
+    const isChanged = title.value !== original.title || names.value !== original.names || questions.value !== original.questions;
+    note.textContent = isChanged ? 'Not saved yet.' : '';
+    undo.hidden = !vote || !isChanged;
+  }
+  function keep() {
+    storage.set(DRAFT, { id, title: title.value, names: names.value, questions: questions.value });
+    paint();
   }
 
-  app.className = 'vote-setup';
   app.replaceChildren(
-    h('header', {}, logo(), h('h1', {}, 'New vote'), h('p', {}, 'Everyone picks one colleague for each question. You reveal the winners at the end.')),
-    openVotes.length > 0 && h('ul', { class: 'game-list', 'aria-label': 'Open votes' }, openVotes.map((vote) => h('li', {},
-      h('strong', { class: 'game-code' }, spaced(vote.code)),
-      h('div', { class: 'grow' }, h('h2', {}, vote.title), h('p', {}, `${where(vote)}, ${plural(vote.phones, 'phone')}`)),
-      h('button', {
-        class: 'button quiet',
-        onclick: async () => {
-          if (!(await confirmBox(`End "${vote.title}" for everyone? All its votes are deleted.`, 'End vote'))) return;
-          await ask('host:end', { code: vote.code });
-          openVotes = openVotes.filter(({ code }) => code !== vote.code);
-          showSetup();
-        },
-      }, 'End'),
-      h('button', { class: 'button', onclick: () => enter(vote.code) }, 'Open big screen')))) || '',
+    h('header', {}, logo(), h('button', { class: 'link back', onclick: showVotes }, glyph('back'), 'Your votes'), h('h1', {}, vote ? 'Edit vote' : 'New vote'),
+      h('p', {}, 'Phones show the names in the order you type them here.')),
     h('form', {
       noValidate: true,
       async onsubmit(event) {
         event.preventDefault();
         button.disabled = true;
-        const reply = await ask('host:create', { title: title.value, names: lines(names.value), questions: lines(questions.value) });
+        button.textContent = 'Saving';
+        const reply = await ask('host:save', { id, title: title.value, names: lines(names.value), questions: lines(questions.value) }, 60_000);
         button.disabled = false;
+        button.textContent = 'Save vote';
         if (!reply.ok) { problem.textContent = reply.error; return; }
-        remember({ code: reply.state.code });
-        showScreen(reply.state);
+        storage.remove(DRAFT);
+        await showVotes();
+        notice(`"${reply.vote.title}" is saved.`);
       },
     },
     h('div', { class: 'field' }, h('label', { htmlFor: 'title' }, 'Title'), title),
     h('div', { class: 'field' }, h('label', { htmlFor: 'names' }, 'Names, one per line'), nameCount, names),
     h('div', { class: 'field' }, h('label', { htmlFor: 'questions' }, 'Questions, one per line'), questionCount, questions),
-    h('footer', {}, h('p', { class: 'page-note' }, 'What you type stays in this browser.'), problem, button)));
-  keep();
+    h('footer', {}, note, problem, undo, button)));
+  paint();
 }
 
 // ---- The big screen ------------------------------------------------------------------------------
@@ -162,7 +234,7 @@ async function enter(code) {
   if (!reply.ok) {
     closeScreen();
     remember({ code: null });
-    showSetup();
+    showVotes();
     notice(reply.error);
     return;
   }

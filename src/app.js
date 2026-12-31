@@ -53,7 +53,7 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
   });
   app.get('/healthz', (req, res) => res.type('text').send('ok'));
   const photoBoard = mountBoard(app, { hostPassword, clock, storage });
-  const voting = mountVote(app, { hostPassword, clock });
+  const voting = mountVote(app, { hostPassword, clock, storage });
   app.get(['/admin', '/host'], (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
   app.get('/picture/:key', async (req, res) => {
     let picture = pictures.get(req.params.key);

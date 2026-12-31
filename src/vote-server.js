@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import express from 'express';
 import QRCode from 'qrcode';
+import { StorageProblem, openRepository } from './github.js';
+import { VOTE_FILES, VoteShelf, inMemory, isVoteId } from './vote-shelf.js';
 import { Vote, checkSetup } from './vote.js';
 
 const PAGES = fileURLToPath(new URL('../public/vote', import.meta.url));
@@ -14,6 +16,7 @@ const SESSION_MS = 24 * 60 * 60 * 1000;
 const MAX_WRONG_PASSWORDS = 30; // per minute
 const MAX_REQUESTS = 40; // per phone, every 10 seconds
 const LOCK = 'aes-256-gcm';
+const HOSTS = 'hosts'; // Everyone signed in as host, on any computer.
 
 /**
  * Seals a backup, so it can wait in the host's browser without giving away the results. The key comes
@@ -42,14 +45,16 @@ export function makeSeal(password) {
 }
 
 /**
- * Adds the voting pages to `app`. Call it before any catch-all route.
+ * Adds the voting pages to `app`. Call it before any catch-all route. `storage` ({ key, name }) says where
+ * to save prepared votes online. Without it, they last until the app restarts.
  * Returns { attach(io), votes, sweep } where attach() adds the live connection.
  */
-export function mountVote(app, { hostPassword, clock }) {
+export function mountVote(app, { hostPassword, clock, storage = null }) {
   const votes = new Map(); // code -> Vote
   const over = new Set(); // codes of votes that have ended, so phones that come back can be told
   const sessions = new Map(); // host token -> expiry
   const seal = makeSeal(hostPassword ?? '');
+  const shelf = new VoteShelf({ files: storage ? openRepository(storage).attachments(VOTE_FILES) : inMemory(), retryMs: storage?.retryMs });
   let wrongPasswords = [];
   let io = null;
 
@@ -116,6 +121,7 @@ export function mountVote(app, { hostPassword, clock }) {
           const result = await handler(payload && typeof payload === 'object' ? payload : {});
           respond({ ...result, ok: !result.error });
         } catch (error) {
+          if (error instanceof StorageProblem) { respond({ ok: false, error: error.message }); return; }
           console.error(`Voting problem in "${event}": ${error.name}`); // Never what was sent.
           respond({ ok: false, error: 'Something went wrong. Try again.' });
         }
@@ -139,12 +145,37 @@ export function mountVote(app, { hostPassword, clock }) {
         const token = randomBytes(32).toString('hex');
         sessions.set(token, clock.now() + SESSION_MS);
         socket.data.token = token;
-        return { token, votes: openVotes() };
+        socket.join(HOSTS);
+        return { token, open: openVotes() };
       });
       on('host:resume', ({ token }) => {
         if (!signedIn(token)) return { error: 'Sign in again.' };
         socket.data.token = token;
-        return { votes: openVotes() };
+        socket.join(HOSTS);
+        return { open: openVotes() };
+      });
+
+      // Prepared votes. Other pages where a host is signed in hear that something changed, and look again.
+      onHost('host:votes', async () => {
+        const reply = { saved: null, isOnline: Boolean(storage) };
+        try { reply.saved = await shelf.list(); } catch (error) {
+          if (!(error instanceof StorageProblem)) throw error;
+          reply.trouble = error.message; // The votes that are open now do not depend on the storage.
+        }
+        return { ...reply, open: openVotes() };
+      });
+      onHost('host:save', async ({ id, ...payload }) => {
+        const { error, ...setup } = checkSetup(payload);
+        if (error) return { error };
+        if (id !== undefined && !isVoteId(id)) return { error: 'This vote cannot be saved.' };
+        const vote = await shelf.save({ id, ...setup });
+        socket.to(HOSTS).emit('votes');
+        return { vote };
+      });
+      onHost('host:discard', async ({ id }) => {
+        await shelf.remove(id);
+        socket.to(HOSTS).emit('votes');
+        return {};
       });
       onHost('host:create', (payload) => {
         const { error, ...setup } = checkSetup(payload);

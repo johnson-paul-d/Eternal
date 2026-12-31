@@ -5,15 +5,14 @@ import { lengthOf, tidy } from './board.js';
 export const VOTE_LIMITS = { title: 80, name: 40, names: 100, question: 200, questions: 40, phones: 200 };
 const SHOWN = 3; // Names in second and third place. In first place everyone is shown.
 
-const alphabet = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 // Lists are often pasted with numbers or bullets in front. The page counts by itself.
 const BULLET = /^(?:\d{1,3}[.)]|[-*\u2022])\s+/;
 const lines = (list) => (Array.isArray(list) ? list : []).slice(0, 2000).map((line) => tidy(tidy(line).replace(BULLET, ''))).filter(Boolean);
 
-/** Checks what the host typed. Returns { title, names, questions }, or { error } in words for the host. */
+/** Checks what the host typed, and keeps its order. Returns { title, names, questions }, or { error } in words for the host. */
 export function checkSetup({ title: rawTitle, names: rawNames, questions: rawQuestions }) {
   const title = tidy(rawTitle);
-  const names = lines(rawNames).sort(alphabet.compare);
+  const names = lines(rawNames);
   const questions = lines(rawQuestions);
   if (!title) return { error: 'Enter a title.' };
   if (lengthOf(title) > VOTE_LIMITS.title) return { error: `Use ${VOTE_LIMITS.title} characters or fewer for the title.` };

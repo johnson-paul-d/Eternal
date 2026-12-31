@@ -155,15 +155,9 @@ function showBallot() {
       search.blur();
     },
   });
-  let letter = '';
-  const rows = names.map((name, person) => {
-    const initial = [...name][0].toUpperCase();
-    const isFirst = plain(initial) !== letter;
-    letter = plain(initial);
-    return h('li', {}, h('label', { class: 'person' },
-      h('input', { type: 'radio', name: 'person', value: String(person), checked: person === picked, onchange: () => { picked = person; search.blur(); refresh(); } }),
-      h('span', { class: 'initial', 'aria-hidden': 'true' }, isFirst ? initial : ''), h('span', { class: 'name' }, name), glyph('check', 'tick')));
-  });
+  const rows = names.map((name, person) => h('li', {}, h('label', { class: 'person' },
+    h('input', { type: 'radio', name: 'person', value: String(person), checked: person === picked, onchange: () => { picked = person; search.blur(); refresh(); } }),
+    h('span', { class: 'name' }, name), glyph('check', 'tick'))));
 
   function filter() {
     const words = plain(search.value).trim();
