@@ -34,9 +34,11 @@ function nearest(edges, targets) {
 /**
  * Edits `question` on `canvas`. `changed` saves and records undo, `updateThumb` redraws the small
  * preview, and `paintPanel` redraws the side panel, which gets its content from `panel()`. `chosen` is
- * the id of the item to start with.
+ * the id of the item to start with. After close() nothing is drawn any more, but a picture that was
+ * still loading then does reach its slide.
  */
-export function openSlideEditor({ canvas, tools, question, theme, changed, pickPicture, readPicture, say, updateThumb, paintPanel, slideButtons, chosen = '' }) {
+export function openSlideEditor({ canvas, tools, question, theme, changed, pickPicture, readPicture, say, updateThumb, paintPanel: drawPanel, slideButtons, chosen = '' }) {
+  let isClosed = false;
   let typing = false; // True while its words are being typed.
   let slide;
   let frame;
@@ -52,6 +54,8 @@ export function openSlideEditor({ canvas, tools, question, theme, changed, pickP
     return item.type === 'shape' ? SHAPES[item.shape] : NAMES[item.type];
   };
 
+  const paintPanel = () => { if (!isClosed) drawPanel(); };
+
   /** Call after any change. `sliding` groups small steps, such as typing, into one undo. */
   function commit(sliding = false) {
     changed({ typing: sliding });
@@ -61,6 +65,7 @@ export function openSlideEditor({ canvas, tools, question, theme, changed, pickP
   // ---- Drawing ----
 
   function paint() {
+    if (isClosed) return;
     typing = false;
     slide = drawSlide(question, { editing: true });
     guides = { x: h('i', { class: 'guide is-vertical', hidden: true }), y: h('i', { class: 'guide', hidden: true }) };
@@ -87,7 +92,8 @@ export function openSlideEditor({ canvas, tools, question, theme, changed, pickP
 
   /** Shows changed settings on the canvas. Rebuilds the item only when its content changed. */
   function refresh(item, rebuild = false) {
-    let node = nodeOf(item.id);
+    let node = isClosed ? null : nodeOf(item.id);
+    if (!node) return; // It may have been removed while its picture was loading.
     if (rebuild) {
       const focused = node.contains(document.activeElement);
       const fresh = drawItem(item, question, { editing: true });
@@ -123,6 +129,7 @@ export function openSlideEditor({ canvas, tools, question, theme, changed, pickP
   }
 
   function choose(id) {
+    if (isClosed) return;
     if (typing && id !== chosen) stopTyping();
     const different = id !== chosen;
     chosen = id;
@@ -384,7 +391,7 @@ export function openSlideEditor({ canvas, tools, question, theme, changed, pickP
     question.elements.push(...items);
     paint();
     choose(items.at(-1).id);
-    nodeOf().focus({ preventScroll: true });
+    if (!isClosed) nodeOf().focus({ preventScroll: true });
     commit();
   }
 
@@ -738,6 +745,7 @@ export function openSlideEditor({ canvas, tools, question, theme, changed, pickP
 
   return {
     paint, key, copy, paste, dropFiles, choose,
+    close() { isClosed = true; },
     get chosen() { return chosen; },
     panel: () => (find() ? itemPanel(find()) : slidePanel()),
     resized() { if (!typing) { question.elements.filter(({ type }) => type === 'text').forEach((item) => refresh(item)); fitAnswers(slide); placeFrame(); } },

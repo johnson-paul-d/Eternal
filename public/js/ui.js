@@ -134,6 +134,16 @@ export const plural = (n, word) => `${number(n)} ${word}${n === 1 ? '' : 's'}`;
 /** Marks long text so the stylesheet can step the type size down. */
 export const sizeClass = (text, medium, long) => (text.length > long ? 'is-long' : text.length > medium ? 'is-medium' : '');
 
+const fetched = new Set();
+/** Fetches pictures that will be needed soon, so they are there when the clock starts. */
+export function fetchSoon(pictures = []) {
+  for (const src of pictures) {
+    if (fetched.has(src)) continue;
+    fetched.add(src);
+    Object.assign(new Image(), { referrerPolicy: 'no-referrer', src });
+  }
+}
+
 /** localStorage that keeps working (for this visit) when the browser blocks storage. */
 export const storage = {
   get(key) {
@@ -148,7 +158,7 @@ export const storage = {
 };
 
 /** Connects to the server and shows the "Connecting..." cover whenever the line is down. */
-export function connectToServer() {
+export function connectToServer({ quiet = false } = {}) {
   const socket = window.io({ reconnectionDelay: 500, reconnectionDelayMax: 3000, timeout: 20_000 });
   const cover = document.getElementById('connecting');
   let slowTimer;
@@ -162,8 +172,10 @@ export function connectToServer() {
     cover.classList.remove('is-slow');
     cover.hidden = true;
   };
-  show();
-  socket.on('connect', hide);
+  // When there is something to do before the connection is there, only mention it if it takes a while.
+  const mention = setTimeout(show, quiet ? 1500 : 0);
+  if (quiet) cover.hidden = true;
+  socket.on('connect', () => { clearTimeout(mention); hide(); });
   socket.on('disconnect', show);
 
   /** Sends a message and resolves to the reply, or to an error reply if none comes back. */

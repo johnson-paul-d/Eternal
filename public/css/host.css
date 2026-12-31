@@ -33,7 +33,7 @@ html, body { height: 100%; }
 .crowd .mark-slot { position: absolute; z-index: -1; right: calc(var(--u) * -1); bottom: calc(var(--u) * 1); width: calc(var(--u) * 37); height: calc(var(--u) * 37); }
 /* As people arrive, the mark steps back to make room. */
 .crowd[data-crowd=medium] .mark-slot { width: calc(var(--u) * 20); height: calc(var(--u) * 20); }
-.crowd[data-crowd=large] .mark-slot { top: calc(var(--u) * -.4); bottom: auto; right: 0; width: calc(var(--u) * 8); height: calc(var(--u) * 8); }
+.crowd[data-crowd=large] .mark-slot { top: calc(var(--u) * -.4); bottom: auto; right: calc(var(--u) * 1); width: calc(var(--u) * 8); height: calc(var(--u) * 8); }
 .crowd .names { display: flex; flex-wrap: wrap; align-content: flex-start; gap: calc(var(--u) * .8); overflow-y: auto; min-height: 0; padding: 2px 2px calc(var(--u) * 1); font-size: calc(var(--u) * 2.1); }
 .crowd[data-crowd=medium] .names { font-size: calc(var(--u) * 1.75); }
 .crowd[data-crowd=large] h2 { margin-bottom: calc(var(--u) * 1.4); }

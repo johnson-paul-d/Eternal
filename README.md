@@ -127,7 +127,9 @@ The lettering uses free fonts (Protest Revolution, Permanent Marker, Caveat Brus
 
 - **Do not deploy changes on game day.** A restart ends any game in progress. Render can also restart free apps at any time. This is rare, but keep the backup ready.
 - The free plan sleeps after 15 minutes without visitors. It allows 750 hours a month, which is more than one app can use.
+- **Photos use data, and the free plan includes 5 GB a month.** A game with 40 phones uses about 3 MB, plus about 10 MB for each question with four photo answers. That is enough for roughly 50 games with ten photo questions each. Without a payment card, Render pauses the app **until the next month** if you go over.
 - Keep it free: do not add a payment card to Render. Without a card, Render pauses the app instead of charging you if you pass a limit.
+- **If an update causes trouble,** go back to the version before it. On Render, open your service, choose **Deploys**, press **Rollback** next to the last version that worked, then **Rollback to this deploy**. New versions no longer go live by themselves after that. You can switch auto-deploy on again under **Settings**.
 
 ## Host password
 
@@ -168,6 +170,8 @@ On Windows, type `npm.cmd`. Plain `npm` is often blocked in PowerShell. On a Mac
 | Command | What it does |
 | --- | --- |
 | `npm.cmd test` | Tests scoring, ties, names, late joins, reconnects, saving online, and that answers never leak early |
+| `npm.cmd run test:coverage` | The same, and fails if too little of the code is tested |
+| `npm.cmd run smoke -- --url https://YOUR-APP.onrender.com` | Checks in a few seconds that the live app works. Needs no password. Good after an update, and on the morning of your event |
 | `npm.cmd run check-storage` | Saves a test quiz and a test poster in your real GitHub repository, reads them back, and deletes them again |
 | `npm.cmd run simulate` | Plays a full game with 40 fake players and checks every score (about 1 minute) |
 | `npm.cmd run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
@@ -188,4 +192,4 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 - `public/`: the player and admin pages. `builder.js` is the quiz builder, `slide-editor.js` the custom slides, and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
 - `src/library.js`, `src/github.js`: quizzes saved online. In the browser, `quizzes.js` holds the list, `online.js` sends and fetches, and `merge.js` decides what happens when both sides changed.
 - `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it. `src/posters.js` and `saved.js` keep finished posters.
-- `test/`, `scripts/`, `e2e/`: the checks above.
+- `test/`, `scripts/`, `e2e/`: the checks above. `docs/release-readiness.md` says what was checked before the event, and what was not.

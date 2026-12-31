@@ -11,7 +11,9 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test \"test/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"e2e/**\" --test-coverage-exclude=\"scripts/**\" --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=85 \"test/*.test.js\"",
     "simulate": "node --env-file-if-exists=.env scripts/simulate.js",
+    "smoke": "node scripts/smoke.js",
     "check-storage": "node --env-file-if-exists=.env scripts/check-storage.js",
     "e2e": "node e2e/play.js",
     "e2e:board": "node e2e/board.js"

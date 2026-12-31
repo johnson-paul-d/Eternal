@@ -1,4 +1,4 @@
-import { defaultSettings, defaultTheme, isInfoSlide, slideHeading } from '../public/js/quiz-format.js';
+import { defaultSettings, defaultTheme, imagesIn, isInfoSlide, slideHeading } from '../public/js/quiz-format.js';
 import { cleanNickname, nicknameKey } from './nickname.js';
 import { pointsFor, rankPlayers } from './scoring.js';
 
@@ -266,10 +266,7 @@ export class Game {
     if (this.phase === 'slide') return { text };
     const view = { text, timeLimit, double };
     if (this.phase === 'intro') {
-      // Answers stay back until the reading time is over. Their pictures are only fetched early, so
-      // a slow phone is not at a disadvantage when the clock starts.
-      if (pictures.some(Boolean)) view.preload = pictures.filter(Boolean);
-      return view;
+      return view; // The answers stay back until the reading time is over.
     }
     view.answers = [...answers];
     if (pictures.some(Boolean)) Object.assign(view, { pictures: [...pictures], fit });
@@ -277,8 +274,20 @@ export class Game {
     return view;
   }
 
+  /**
+   * The question whose pictures every screen should fetch now. 40 phones on one connection need a while,
+   * so that starts early: in the lobby, and then during the results of the question before. Otherwise
+   * the clock would run while people still wait for photos. The right answer plays no part in this.
+   */
+  get #upNext() {
+    if (this.phase === 'answering' || this.phase === 'podium') return null;
+    return this.quiz.questions[this.phase === 'intro' ? this.index : this.index + 1] ?? null;
+  }
+
   playerView(player) {
     const view = { ...this.#commonView(), name: player.name, score: player.score, playerCount: this.players.size };
+    const soon = this.#upNext?.pictures?.filter(Boolean) ?? [];
+    if (soon.length) view.preload = soon;
     const given = player.answers.get(this.index);
     if (this.phase === 'answering') {
       view.yourAnswer = given ? given.choice : null;
@@ -313,6 +322,8 @@ export class Game {
       players: players.map(({ id, name, connected }) => ({ id, name, connected })),
       connectedCount: players.filter((player) => player.connected).length,
     };
+    const soon = this.#upNext ? imagesIn(this.#upNext) : [];
+    if (soon.length) view.preload = soon;
     if (view.question) {
       const { kind = 'choice', image, elements, background } = this.question;
       if (kind === 'custom') {

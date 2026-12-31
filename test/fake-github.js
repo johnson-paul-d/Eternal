@@ -11,7 +11,7 @@ const idOf = (data) => createHash('sha1').update(`blob ${data.length}\0`).update
  * made, but the app never hears that it worked.
  */
 export async function startGitHub({ key = 'good-key', name = 'eternal-quizzes', files = {} } = {}) {
-  const github = { key, name, id: Math.floor(Math.random() * 1e9), files: new Map(), blobs: new Map(), commits: [], releases: [], attachments: new Map(), isPrivate: true, canWrite: true, delay: 0, loseAnswers: 0, calls: [] };
+  const github = { key, name, id: Math.floor(Math.random() * 1e9), files: new Map(), blobs: new Map(), commits: [], releases: [], attachments: new Map(), isPrivate: true, canWrite: true, branch: 'main', delay: 0, loseAnswers: 0, calls: [] };
   let failures = null;
   github.fail = (how) => { failures = how && { times: Infinity, only: () => true, ...how }; };
   /** Changes files the way a person would on github.com. A missing value deletes the file. */
@@ -36,8 +36,8 @@ export async function startGitHub({ key = 'good-key', name = 'eternal-quizzes', 
     const home = `/repos/tester/${name}`;
     const { pathname, searchParams } = new URL(url, 'http://github.test');
     if (method === 'GET' && pathname === '/user') return [200, { login: 'tester' }];
-    if (method === 'GET' && pathname === home) return [200, { id: github.id, name, private: github.isPrivate, default_branch: 'main' }];
-    if (method === 'GET' && pathname === `${home}/git/ref/heads/main`) return head() ? [200, { ref: 'refs/heads/main', object: { sha: head(), type: 'commit' } }] : [409, { message: 'Git Repository is empty.' }];
+    if (method === 'GET' && pathname === home) return [200, { id: github.id, name, private: github.isPrivate, default_branch: github.branch }];
+    if (method === 'GET' && pathname === `${home}/git/ref/heads/${github.branch}`) return head() ? [200, { ref: `refs/heads/${github.branch}`, object: { sha: head(), type: 'commit' } }] : [409, { message: 'Git Repository is empty.' }];
     if (method === 'PUT' && pathname === `${home}/contents/README.md`) {
       if (!github.canWrite) return [403, { message: 'Resource not accessible by personal access token' }];
       if (!body.message || github.files.has('README.md')) return [422, { message: 'Invalid request. "sha" wasn\'t supplied.' }];
@@ -98,7 +98,7 @@ export async function startGitHub({ key = 'good-key', name = 'eternal-quizzes', 
   function commit({ query, variables: { input } }) {
     const refuse = (type, message) => ({ data: { createCommitOnBranch: null }, errors: [{ type, path: ['createCommitOnBranch'], message }] });
     const { branch, message, expectedHeadOid, fileChanges: { additions = [], deletions = [] } } = input;
-    if (!/^mutation \(\$input: CreateCommitOnBranchInput!\)/.test(query) || !message.headline || branch.branchName !== 'main') return refuse('ARGUMENT', 'Something is missing');
+    if (!/^mutation \(\$input: CreateCommitOnBranchInput!\)/.test(query) || !message.headline || branch.branchName !== github.branch) return refuse('ARGUMENT', 'Something is missing');
     if (branch.repositoryNameWithOwner !== `tester/${name}`) return refuse('NOT_FOUND', 'Could not resolve to a Repository');
     if (!github.canWrite) return refuse('FORBIDDEN', 'Resource not accessible by personal access token');
     if (expectedHeadOid !== head()) return refuse('STALE_DATA', `Expected branch to point to "${head()}" but it did not. Pull and try again.`);

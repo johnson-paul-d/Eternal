@@ -1,9 +1,9 @@
 import { stage } from './stage3d.js';
-import { answerFace, applyTheme, connectToServer, glyph, h, logo, markSlot, number, ordinal, sizeClass, storage, tileStyle } from './ui.js';
+import { answerFace, applyTheme, connectToServer, fetchSoon, glyph, h, logo, markSlot, number, ordinal, sizeClass, storage, tileStyle } from './ui.js';
 
 const SESSION = 'quiz.player';
 const app = document.getElementById('app');
-const { socket, ask } = connectToServer();
+const { socket, ask } = connectToServer({ quiet: !storage.get(SESSION) });
 
 const codeInLink = (new URLSearchParams(location.search).get('code') ?? '').replace(/\D/g, '').slice(0, 6);
 // One secret per page load: if a reply gets lost, pressing Join again returns the same seat.
@@ -81,6 +81,8 @@ function showJoin(message = '') {
   if (codeInLink) name.focus();
 }
 
+if (!session) showJoin(); // No need to wait for the connection first.
+
 async function rejoin() {
   const reply = await ask('player:rejoin', session);
   if (reply.ok) { setState(reply.state); return; }
@@ -114,6 +116,7 @@ function setState(next) {
   if (openElsewhere) return;
   state = next;
   applyTheme(document.documentElement, state.theme);
+  fetchSoon(state.preload);
   if (state.phase === 'answering') resendTap();
   const screens = { lobby: showLobby, slide: showSlide, intro: showIntro, answering: showAnswers, reveal: showResult, leaderboard: showResult, podium: showFinal };
   screens[state.phase]();
@@ -155,8 +158,6 @@ function showSlide() {
 }
 
 function showIntro() {
-  // Answer pictures load while you read, so a slow connection does not cost you points.
-  for (const src of state.question.preload ?? []) new Image().src = src;
   show('screen-intro', statusBar(), questionHead(),
     h('div', { class: 'question-card glass' }, h('h1', { class: `question ${sizeClass(questionWords(), 70, 130)}` }, questionWords())),
     h('p', {}, 'Answers are coming up'),

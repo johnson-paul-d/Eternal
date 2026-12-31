@@ -377,4 +377,11 @@ function createStage() {
   };
 }
 
-export const stage = createStage();
+/**
+ * The stage for this page. Getting the 3D ready keeps a slow phone busy for a moment, so the page itself
+ * is shown first. Until then, only the latest mood is remembered.
+ */
+let real = null;
+let wanted = ['show'];
+requestAnimationFrame(() => setTimeout(() => { real = createStage(); real.mood(...wanted); }));
+export const stage = { mood(...mood) { wanted = mood; real?.mood(...mood); } };

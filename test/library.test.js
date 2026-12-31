@@ -300,6 +300,31 @@ test('when GitHub is down the app says so at once, keeps trying, and catches up 
   }
 });
 
+test('while GitHub is down, the app waits longer between tries', async (t) => {
+  const { github, start, signIn } = await setUp(t);
+  const ana = await signIn(await start(), 'ana');
+  await ana.list();
+  const isWrite = (call) => call.startsWith('POST');
+  github.fail({ status: 503, only: isWrite });
+  await ana.keep('q', makeQuiz([{}]));
+  await pause(700); // With 20 ms after the first failure, then 40, 80, 160 and 320, that is six tries or so.
+  const tries = github.calls.filter(isWrite).length;
+  assert.ok(tries >= 4 && tries <= 7, `${tries} tries`);
+  github.fail(null);
+  await until(() => github.quizzes().q, 'the quiz to be saved without anyone asking again');
+});
+
+test('there is room for 300 quizzes. After that, old ones can still be changed', async (t) => {
+  const { github, start, signIn } = await setUp(t);
+  const ana = await signIn(await start(), 'ana');
+  await ana.list();
+  const replies = await Promise.all(Array.from({ length: 300 }, (_, i) => ana.keep(`q${i}`, { ...makeQuiz([{}]), title: `Quiz ${i}` })));
+  assert.ok(replies.every(({ ok }) => ok));
+  assert.match((await ana.keep('one-more', makeQuiz([{}]))).error, /room for 300 quizzes/);
+  assert.equal((await ana.keep('q7', { ...makeQuiz([{}]), title: 'Changed' })).ok, true);
+  assert.deepEqual([Object.keys(github.quizzes()).length, github.quizzes().q7.title], [300, 'Changed']);
+});
+
 test('when GitHub asks for a break, the app takes one', async (t) => {
   const { github, start, signIn } = await setUp(t);
   const ana = await signIn(await start(), 'ana');

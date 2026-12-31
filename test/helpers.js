@@ -22,6 +22,8 @@ export class FakeClock {
     }
     this.#time = end;
   }
+  /** Time passes, but the server is too busy to notice: timers run late. */
+  lag(ms) { this.#time += ms; }
 }
 
 export const secretFor = (n) => n.toString(16).padStart(32, '0');

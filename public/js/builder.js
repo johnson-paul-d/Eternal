@@ -192,30 +192,52 @@ export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
     picker.multiple = many;
     picker.click();
   }
+  const isHere = (question) => quiz.questions.includes(question);
+  /**
+   * Reads a picture for a question. That takes a moment. If undo or another computer replaced the
+   * questions meanwhile, there is nothing left to put it in, so this fails with a message instead.
+   */
+  async function readFor(question, file, use) {
+    const data = await readPicture(file, use);
+    if (!isHere(question)) throw new Error('The quiz changed while that picture was loading. Please add it again.');
+    return data;
+  }
   /** Lets someone choose one picture, and calls onData with it once it has been made smaller. */
-  const pickPicture = (use, onData) => pickFiles(async ([file]) => {
-    try { onData(await readPicture(file, use)); } catch (error) { notice(error.message); }
+  const pickPicture = (question, use, onData) => pickFiles(async ([file]) => {
+    try { await onData(await readFor(question, file, use)); } catch (error) { notice(error.message); }
   });
+  /** Shows a question whose pictures changed. By the time one is ready, the host may be looking at another question. */
+  function repaint(question) {
+    updateThumb(question);
+    if (question !== current()) return;
+    paintCanvas();
+    paintInspector();
+  }
   const browse = () => { const question = current(); pickFiles(([file]) => setPicture(question, file)); };
   async function setPicture(question, file) {
     try {
-      question.image = await readPicture(file);
+      question.image = await readFor(question, file, 'picture');
       changed();
-      paintAll();
+      repaint(question);
     } catch (error) { notice(error.message); }
   }
-  /** Puts pictures into answer tiles: the first at `start` if given, the others wherever there is room. */
-  async function fillTiles(question, files, start = -1) {
+  /** Puts pictures into answer tiles: the first at `start` if given, the others wherever there is room. One batch at a time. */
+  let filling = Promise.resolve();
+  const fillTiles = (...batch) => { filling = filling.then(() => fill(...batch)); };
+  async function fill(question, files, start = -1) {
     for (const file of files) {
       let at = start >= 0 ? start : question.pictures.indexOf('');
       start = -1;
       if (at === -1 && question.answers.length < LIMITS.answers) { addSlot(question); at = question.answers.length - 1; }
       if (at === -1) { notice(`A question can have ${LIMITS.answers} answers. Drop a picture on a tile to replace it.`); break; }
-      try { question.pictures[at] = await readPicture(file, 'answer'); } catch (error) { notice(error.message); }
+      try {
+        const picture = await readFor(question, file, 'answer');
+        if (at < question.answers.length) question.pictures[at] = picture; // That answer may have been removed by now.
+      } catch (error) { notice(error.message); }
     }
+    if (!isHere(question)) return;
     changed();
-    paintCanvas();
-    updateThumb();
+    repaint(question);
   }
 
   // ---- Top bar ----
@@ -276,7 +298,7 @@ export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
     railCount.textContent = [questions && plural(questions, 'question'), slides && plural(slides, 'slide')].filter(Boolean).join(', ');
     paintProblems();
   }
-  const updateThumb = () => cardOf(current()).el.querySelector('.thumb').replaceWith(thumbnail(current()));
+  const updateThumb = (question = current()) => cardOf(question).el.querySelector('.thumb').replaceWith(thumbnail(question));
   function paintProblems() {
     quiz.questions.forEach((question) => cardOf(question).el.classList.toggle('has-problem', checkQuestion(question).errors.length > 0));
     const { errors } = checkQuestion(current());
@@ -372,7 +394,7 @@ export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
         h('img', { src: question.image, alt: 'Picture for this question', referrerPolicy: 'no-referrer' }),
         h('div', { class: 'picture-tools' },
           h('button', { class: 'chip-button', onclick: browse }, 'Replace'),
-          h('button', { class: 'chip-button', onclick: () => { question.image = ''; changed(); paintAll(); } }, 'Remove')))
+          h('button', { class: 'chip-button', onclick: () => { question.image = ''; changed(); repaint(question); } }, 'Remove')))
       : h('button', { class: 'picture-drop', onclick: browse }, glyph('picture'), h('span', {}, 'Drop a picture here, or click to choose one'));
     const list = h('ol', { class: 'canvas-answers' }, question.answers.map((_, index) =>
       h('li', { class: `answer-tile tile-edit colour-${index} ${question.correct === index ? 'is-right' : ''}` },
@@ -406,6 +428,7 @@ export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
   function paintCanvas() {
     const question = current();
     const chosen = editor?.chosen; // Stays selected after an undo.
+    editor?.close();
     editor = null;
     applyTheme(canvas, quiz.theme);
     canvas.className = `canvas is-${question.kind}`;
@@ -413,7 +436,10 @@ export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
     setUnit();
     if (question.kind === 'custom') {
       editor = openSlideEditor({
-        canvas, tools, question, chosen, theme: quiz.theme, changed, pickPicture, readPicture, say, updateThumb,
+        canvas, tools, question, chosen, theme: quiz.theme, changed, say,
+        pickPicture: (use, onData) => pickPicture(question, use, onData),
+        readPicture: (file, use) => readFor(question, file, use),
+        updateThumb: () => updateThumb(question),
         paintPanel: () => { tab = 'question'; paintInspector(); },
         slideButtons: () => questionButtons(question),
       });
@@ -454,7 +480,7 @@ export function openBuilder({ root, quizId, online, onExit, onGenerate }) {
     question.fit ??= 'cover';
     question.pictures ??= question.answers.map(() => '');
     changed();
-    paintAll();
+    repaint(question);
   }
 
   function customiseQuestion() {

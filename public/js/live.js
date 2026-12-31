@@ -5,7 +5,7 @@ import { sendQuiz } from './send-quiz.js';
 import { drawSlide, fitAnswers, slideBackdrop } from './slide.js';
 import { sound } from './sound.js';
 import { stage as studio } from './stage3d.js';
-import { answerFace, applyTheme, confirmBox, glyph, h, logo, markSlot, notice, number, openBox, ordinal, plural, shape, sizeClass, tileStyle } from './ui.js';
+import { answerFace, applyTheme, confirmBox, fetchSoon, glyph, h, logo, markSlot, notice, number, openBox, ordinal, plural, shape, sizeClass, tileStyle } from './ui.js';
 
 const PODIUM_AT = { 3: 800, 2: 2800, 1: 5600 };
 const FULL_RANKING_AT = 12_000;
@@ -144,8 +144,6 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
     sound.question();
     const fill = h('div', { class: 'fill' });
     fill.animate([{ transform: `scaleX(${state.elapsedMs / (state.elapsedMs + state.remainingMs)})` }, { transform: 'scaleX(1)' }], { duration: state.remainingMs, fill: 'forwards' });
-    // Answer pictures load while people read, so they are there when the clock starts.
-    for (const src of state.question.preload ?? []) new Image().src = src;
     const bar = h('div', { class: 'time-bar' }, fill);
     if (state.question.kind === 'custom') {
       studio.mood('calm');
@@ -305,14 +303,21 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
         h('li', { class: p.rank <= 3 ? 'is-top' : '' },
           h('span', { class: 'rank' }, String(p.rank)), h('span', { class: 'name' }, p.name), h('span', { class: 'score' }, number(p.score)))))));
 
-    const again = h('select', { 'aria-label': 'Quiz for the next game' }, quizzes().map((quiz) =>
-      h('option', { value: quiz.id, selected: quiz.title === state.title }, quiz.title)));
+    const again = h('select', { 'aria-label': 'Quiz for the next game' });
+    const offer = () => again.replaceChildren(...quizzes().map((quiz) => h('option', { value: quiz.id, selected: quiz.title === state.title }, quiz.title)));
+    offer();
+    function startAgain({ currentTarget }) {
+      const quiz = quizzes().find(({ id }) => id === again.value);
+      if (quiz) { playAgain(quiz, currentTarget); return; }
+      offer(); // It was deleted on another computer while the winners were celebrated.
+      notice('That quiz is not there any more. Choose another one.');
+    }
     const swap = h('button', { class: 'button quiet', onclick: () => showRanking(rankingView.hidden) });
     const footer = h('footer', { class: 'finish is-waiting' },
       swap,
       h('button', { class: 'button quiet', onclick: () => download(`quiz-results-${localDate()}.csv`, `\ufeff${resultsCsv(state.ranking)}`, 'text/csv;charset=utf-8') }, 'Download results'),
       again.options.length > 0 && h('div', { class: 'again' }, again,
-        h('button', { class: 'button', onclick: ({ currentTarget }) => playAgain(quizzes().find((quiz) => quiz.id === again.value), currentTarget) }, 'Play again')));
+        h('button', { class: 'button', onclick: startAgain }, 'Play again')));
     function showRanking(visible) {
       rankingView.hidden = !visible;
       podiumView.hidden = visible;
@@ -355,6 +360,7 @@ export function openLiveGame({ root, ask, quizzes, onLeave }) {
   function update(next) {
     state = next;
     applyTheme(document.documentElement, state.theme);
+    fetchSoon(state.preload);
     root.className = `live phase-${state.phase}`;
     // The podium needs the height, so the quiz title moves up here.
     if (state.phase === 'podium') joinHint.replaceChildren(h('strong', {}, state.title));

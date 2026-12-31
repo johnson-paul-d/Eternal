@@ -44,7 +44,8 @@ async function open(name, viewport, { mayDrop = false, ...extra } = {}) {
 /** Looks for text or controls that are cut off, off screen, or lying on top of each other. */
 const inspect = (page) => page.evaluate(() => {
   const found = [];
-  const visible = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  // Words for screen readers only are kept in a box of one pixel. Nobody sees them, so they cannot be in the way.
+  const visible = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !(el.offsetWidth === 1 && el.offsetHeight === 1);
   const root = document.documentElement;
   if (root.scrollWidth > innerWidth + 1) found.push(`page is ${root.scrollWidth}px wide on a ${innerWidth}px screen`);
   if (document.querySelector('.live') && root.scrollHeight > innerHeight + 1) found.push('host screen scrolls');
@@ -90,7 +91,7 @@ const listText = (page) => page.evaluate(() => {
   const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
   const plain = (colour) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data; return `rgba(${r}, ${g}, ${b}, ${a})`; };
   return [...document.querySelectorAll('body *')]
-  .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('svg, option, .confetti, .avatar, .drag-ghost, .thumb, :disabled')
+  .filter((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !(el.offsetWidth === 1 && el.offsetHeight === 1) && !el.closest('svg, option, .confetti, .avatar, .drag-ghost, .thumb, :disabled')
     && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()))
   .map((el) => {
     const range = document.createRange();
@@ -491,6 +492,7 @@ async function checkPictureAnswers() {
   await shows(phone.locator('.answers .tile-picture'));
   await shot(host, 'host-photo-answers');
   await shot(phone, 'phone-photo-answers');
+  await answersFit(phone, 'photo answers');
   await phone.locator('.answer').nth(0).tap();
   await phone.waitForTimeout(300);
   await shot(phone, 'phone-photo-locked-in');
@@ -617,6 +619,7 @@ async function checkCustomSlide() {
   await phone.getByText('The very first office?').waitFor();
   assert.equal(await phone.locator('.answer').nth(0).evaluate((el) => getComputedStyle(el).color), 'rgb(16, 17, 20)', 'dark words on the gold answer');
   await shot(phone, 'phone-custom-question');
+  await answersFit(phone, 'custom question');
   await phone.locator('.answer').nth(2).tap();
   await host.locator('.phase-reveal .votes').waitFor();
   await host.waitForTimeout(1300);
@@ -624,6 +627,93 @@ async function checkCustomSlide() {
   await phone.getByText('Correct', { exact: true }).waitFor();
   crowd.forEach((socket) => socket.disconnect());
   await Promise.all([host.context().close(), phone.context().close()]);
+}
+
+/** Holds photos back while they are being read, so "still loading" lasts exactly as long as a check needs it. */
+const holdPhotos = (page) => page.evaluate(() => {
+  const read = window.createImageBitmap;
+  let go;
+  const gate = new Promise((resolve) => { go = resolve; });
+  window.createImageBitmap = async (...given) => { await gate; return read(...given); };
+  window.letPhotosGo = () => { window.createImageBitmap = read; go(); };
+});
+const letPhotosGo = (page) => page.evaluate(() => window.letPhotosGo());
+async function choosePhotos(page, button, photos) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  await chooser.setFiles(photos);
+}
+
+/** Photos from a phone take a moment to load. Whatever the host does meanwhile, nothing goes wrong or missing. */
+async function checkSlowPhotos() {
+  const host = await open('slow photos', { width: 1440, height: 900 });
+  await signIn(host);
+  const photos = await drawPhotos(host);
+  const preview = (index) => host.locator('.rail-item').nth(index).locator('.thumb img');
+  const select = (index) => host.locator('.rail-item').nth(index).locator('.card-open').click();
+  const slideTool = (name) => host.locator('.slide-tools').getByRole('button', { name, exact: true });
+  const count = async (images, wanted, what) => {
+    for (let i = 0; i < 40 && await images.count() !== wanted; i++) await host.waitForTimeout(50);
+    assert.equal(await images.count(), wanted, what);
+  };
+  await host.getByRole('button', { name: 'New quiz' }).click();
+  await host.getByLabel('Quiz title').fill('Slow photos');
+  await host.getByLabel('Question text').fill('First question');
+
+  // The list on the left always shows what a question looks like now.
+  await choosePhotos(host, host.locator('.picture-drop'), photos[0]);
+  await host.locator('.canvas-picture img').waitFor();
+  await count(preview(0), 1, 'a new picture shows in the list');
+  await host.locator('.canvas-picture').hover();
+  await host.locator('.canvas-picture').getByRole('button', { name: 'Remove' }).click();
+  await count(preview(0), 0, 'a removed picture leaves the list');
+  await host.getByRole('radio', { name: 'Pictures' }).check();
+  await count(host.locator('.rail-item').first().locator('.thumb-photos'), 1, 'the list follows a switch to picture answers');
+  await host.getByRole('radio', { name: 'Words' }).check();
+  await count(host.locator('.rail-item').first().locator('.thumb-photos'), 0, 'and back');
+
+  // A photo for a custom slide is still loading when the host opens another question.
+  await host.getByRole('button', { name: 'Custom slide' }).click();
+  await host.locator('.canvas.is-custom .slide').waitFor();
+  await holdPhotos(host);
+  await choosePhotos(host, slideTool('Picture'), photos[1]);
+  await select(0);
+  await host.getByLabel('Question text').waitFor();
+  await letPhotosGo(host);
+  await count(preview(1), 1, 'the photo still lands on its own slide');
+  assert.equal(await host.getByLabel('Question text').inputValue(), 'First question', 'the question that was opened stays open');
+  assert.equal(await host.locator('.canvas .slide').count(), 0, 'and the slide does not cover it');
+
+  // The same with photos as answers.
+  await host.getByRole('button', { name: 'Picture answers' }).click();
+  await host.locator('.photo-drop').first().waitFor();
+  await holdPhotos(host);
+  await choosePhotos(host, host.locator('.photo-drop').first(), photos);
+  await host.locator('.rail-item', { hasText: 'First question' }).locator('.card-open').click();
+  await letPhotosGo(host);
+  await count(host.locator('.thumb-photos img'), 4, 'all four photos show in the list');
+
+  // Undo while a photo is loading. It cannot be added to what is not there any more, so the host has to know.
+  await host.locator('.canvas-answers').waitFor();
+  await host.getByLabel('Question text').fill('First question, changed');
+  await savedQuiz(host, 'Slow photos');
+  await holdPhotos(host);
+  await choosePhotos(host, host.locator('.picture-drop'), photos[2]);
+  await host.keyboard.press('Control+z');
+  await letPhotosGo(host);
+  await host.getByText('The quiz changed while that picture was loading. Please add it again.').waitFor();
+  assert.equal(await host.locator('.canvas-picture').count(), 0);
+  await host.context().close();
+}
+
+/** The clock is running, so every answer has to be on the screen without scrolling, however the phone is held. */
+async function answersFit(page, name, sizes = [[844, 340], [667, 331], [320, 460], [360, 560]]) {
+  const usual = page.viewportSize();
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    const hidden = await page.locator('.answers .answer').evaluateAll((all) => all.filter((el) => { const box = el.getBoundingClientRect(); return box.bottom > innerHeight + 1 || box.top < 0; }).length);
+    if (hidden) problems.push(`${name}: on a phone of ${width} by ${height}, ${hidden} answers are off the screen`);
+  }
+  await page.setViewportSize(usual);
 }
 
 async function openLobby(host, title) {
@@ -783,6 +873,13 @@ async function checkEverywhere() {
   await phone.locator('.screen-answers').waitFor({ timeout: 10_000 });
   await shows(phone.locator('.screen-answers img'));
   await shows(hall.locator('.live img[src^="/picture/"]'));
+  // On to the podium, where "Play again" is offered.
+  await phone.locator('.answer').first().tap();
+  await hall.locator('.phase-reveal .votes').waitFor();
+  await hall.locator('.main-action').click();
+  await hall.locator('.phase-slide').waitFor();
+  await hall.locator('.main-action').click();
+  await hall.locator('.phase-podium .podium').waitFor();
 
   // An export made on a computer that never had the photos still has them inside.
   await signInTo(desk);
@@ -796,6 +893,12 @@ async function checkEverywhere() {
   await desk.getByText('It is deleted on every computer.').waitFor();
   await desk.getByRole('button', { name: 'Delete quiz' }).click();
   await card(laptop, 'Office tour 2027 (my version)').waitFor({ state: 'detached' });
+  // The hall still offers it for another game.
+  await hall.locator('.finish:not(.is-waiting)').waitFor();
+  await hall.locator('.again select').selectOption({ label: 'Office tour 2027 (my version)' });
+  await hall.getByRole('button', { name: 'Play again' }).click();
+  await hall.getByText('That quiz is not there any more. Choose another one.').waitFor();
+  assert.deepEqual(await hall.locator('.again option').allTextContents(), ['Office general knowledge', 'Office tour 2027'], 'only quizzes that exist are offered now');
   assert.equal(saved('Office tour 2027 (my version)'), undefined);
   await desk.getByRole('button', { name: 'Sign out' }).click();
   await desk.getByLabel('Host password').waitFor();
@@ -868,6 +971,7 @@ async function checkLongText() {
   await host.waitForTimeout(1000);
   await shot(host, 'host-answers-long');
   await shot(phone, 'phone-answers-long');
+  await answersFit(phone, 'very long answers', [[844, 340], [390, 664]]);
   await host.reload();
   await host.getByRole('button', { name: 'Skip' }).click();
   await host.locator('.phase-reveal .votes').waitFor();
@@ -970,6 +1074,7 @@ async function playGame() {
   await host.waitForTimeout(1000);
   await shot(host, 'host-answers-picture');
   await shot(ana, 'phone-answers');
+  await answersFit(ana, 'normal answers');
   await ana.getByRole('button', { name: 'The Andes' }).tap();
   await ana.getByText('Locked in').waitFor();
   await ana.waitForTimeout(300);
@@ -1006,8 +1111,7 @@ async function playGame() {
   await ben.setViewportSize(PHONE);
   await host.locator('.clock.is-urgent').waitFor();
   await shot(host, 'host-last-seconds');
-  await ben.getByRole('button', { name: 'True' }).tap();
-  await phase(host, '.phase-reveal .votes');
+  await phase(host, '.phase-reveal .votes'); // Ben never answers, so the time runs out.
   await main.dblclick(); // An eager double click must not close the podium.
 
   // Podium
@@ -1049,7 +1153,7 @@ async function playGame() {
 }
 
 try {
-  const parts = { playGame, checkEverywhere, checkCustomSlide, checkBuilder, checkPictureAnswers, checkLongText, checkSignalLoss, checkLobby, checkOldQuizzes };
+  const parts = { playGame, checkEverywhere, checkCustomSlide, checkBuilder, checkPictureAnswers, checkSlowPhotos, checkLongText, checkSignalLoss, checkLobby, checkOldQuizzes };
   // ONLY=checkBuilder runs a single part while working on it. Separate several with commas.
   const only = process.env.ONLY?.split(',');
   const chosen = Object.entries(parts).filter(([name]) => !only || only.includes(name));
