@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="onyx">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0D0E10">
+  <meta name="robots" content="noindex">
+  <title>Eternal voting host</title>
+  <link rel="icon" href="/brand/favicon.svg">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/host.css">
+  <link rel="stylesheet" href="/css/admin.css">
+  <link rel="stylesheet" href="/vote/vote.css">
+  <link rel="modulepreload" href="/js/confetti.js">
+  <link rel="modulepreload" href="/js/sound.js">
+  <link rel="modulepreload" href="/js/stage3d.js">
+  <link rel="modulepreload" href="/js/ui.js">
+  <link rel="modulepreload" href="/vote/common.js">
+  <link rel="modulepreload" href="/vote/screen.js">
+</head>
+<body class="host">
+  <canvas id="stage" aria-hidden="true"></canvas>
+  <main id="app"></main>
+  <div id="connecting" role="status">
+    <img src="/brand/eternal-mark.svg" alt="">
+    <strong>Connecting...</strong>
+    <p>The server may be waking up. This can take about a minute.</p>
+  </div>
+  <script src="/socket.io/socket.io.min.js"></script>
+  <script type="module" src="/vote/host.js"></script>
+</body>
+</html>

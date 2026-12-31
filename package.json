@@ -16,7 +16,8 @@
     "smoke": "node scripts/smoke.js",
     "check-storage": "node --env-file-if-exists=.env scripts/check-storage.js",
     "e2e": "node e2e/play.js",
-    "e2e:board": "node e2e/board.js"
+    "e2e:board": "node e2e/board.js",
+    "e2e:vote": "node e2e/vote.js"
   },
   "dependencies": {
     "@mediapipe/selfie_segmentation": "0.1.1675465747",

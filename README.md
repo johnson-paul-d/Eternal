@@ -123,6 +123,31 @@ Press **Saved posters**, on the start page or at the top of a board, to see ever
 
 The lettering uses free fonts (Protest Revolution, Permanent Marker, Caveat Brush, Kalam and Kavivanar). The cut-out uses Google's MediaPipe Selfie Segmentation. Their licences are in `public/board/fonts` and in the package.
 
+## Voting
+
+A separate feature for fun awards, such as "Who always brings the best snacks?" Everyone picks one colleague for each question on their phone. Nobody sees a result until you reveal the winners one by one. It has its own pages and codes, and does not affect the quiz.
+
+- You open: `https://YOUR-APP.onrender.com/vote/host`
+- Colleagues open: `https://YOUR-APP.onrender.com/vote`
+
+1. Plug in the laptop. Open the host page and sign in with the same password as the quiz.
+2. Type a title. Paste the names into the left box and the questions into the right box, one per line. Press **Create vote**.
+3. Colleagues scan the QR code or type the code. They give no name. When everyone is in, press **Start**.
+4. The screen shows how many have voted. Press **Next question** to close the question and open the next one. Until then, people can change their vote.
+5. After the last question, press **Finish voting**. This is a good moment for a break.
+6. Press **Start the reveal**, and then **Reveal** for each question: third place, second place, and the winner. **Show the winner** skips ahead.
+7. The last award is the star of the night, for the most votes across all questions.
+8. Press **End vote** when you are done. This deletes all votes and results.
+
+**Good to know**
+
+- Votes are secret, from you as well. The app never shows who voted for whom, and no result before you reveal it.
+- Every phone has one vote per question. Since nobody gives a name, people can vote for themselves.
+- With a tie, all winners are shown.
+- If the app restarts, sign in again on the same laptop. The vote carries on where it was, and the phones come back by themselves.
+- A vote ends by itself after 12 hours without activity.
+- Names and questions stay in your browser and in the running app. If your repository is public, never write them into its files.
+
 ## Good to know
 
 - **Do not deploy changes on game day.** A restart ends any game in progress. Render can also restart free apps at any time. This is rare, but keep the backup ready.
@@ -177,6 +202,7 @@ On Windows, type `npm.cmd`. Plain `npm` is often blocked in PowerShell. On a Mac
 | `npm.cmd run simulate -- --url https://YOUR-APP.onrender.com` | The same against the live app. Asks for the host password. |
 | `npm.cmd run e2e` | Plays in a real browser and saves every screen in `e2e/screenshots` |
 | `npm.cmd run e2e:board` | Runs a whole Photo Board in a real browser with 40 people, and checks the poster |
+| `npm.cmd run e2e:vote` | Plays a whole vote in a real browser with 40 phones and a restart in the middle, and counts every winner again |
 
 ## The 3D stage
 
@@ -192,4 +218,5 @@ The satin backdrop, the light and the chrome Eternal mark are drawn live with We
 - `public/`: the player and admin pages. `builder.js` is the quiz builder, `slide-editor.js` the custom slides, and `drag.js` the drag and drop. The logo files in `public/brand` were traced from the supplied PNG.
 - `src/library.js`, `src/github.js`: quizzes saved online. In the browser, `quizzes.js` holds the list, `online.js` sends and fetches, and `merge.js` decides what happens when both sides changed.
 - `src/board.js`, `src/board-server.js`, `public/board/`: the Photo Board. `cutout.js` cuts out the person, `poster.js` arranges the poster and `draw.js` paints it. `src/posters.js` and `saved.js` keep finished posters.
+- `src/vote.js`, `src/vote-server.js`, `public/vote/`: voting. `vote.js` holds the rules, `phone.js` is the page on the phones, and `screen.js` the big screen.
 - `test/`, `scripts/`, `e2e/`: the checks above. `docs/release-readiness.md` says what was checked before the event, and what was not.

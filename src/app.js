@@ -11,6 +11,7 @@ import { StorageProblem, openRepository } from './github.js';
 import { Library } from './library.js';
 import { PictureStore, isPictureLink, keyOf } from './pictures.js';
 import { prepareQuiz } from './prepare.js';
+import { mountVote } from './vote-server.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const MAX_GAMES = 20;
@@ -52,6 +53,7 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
   });
   app.get('/healthz', (req, res) => res.type('text').send('ok'));
   const photoBoard = mountBoard(app, { hostPassword, clock, storage });
+  const voting = mountVote(app, { hostPassword, clock });
   app.get(['/admin', '/host'], (req, res) => res.sendFile('host.html', { root: PUBLIC_DIR }));
   app.get('/picture/:key', async (req, res) => {
     let picture = pictures.get(req.params.key);
@@ -68,6 +70,7 @@ export function createApp({ hostPassword, clock = systemClock, storage = null })
   // Short heartbeats, so a phone that silently drops off is noticed quickly.
   const io = new Server(httpServer, { pingInterval: 10_000, pingTimeout: 8_000, maxHttpBufferSize: 2_500_000 });
   photoBoard.attach(io);
+  voting.attach(io);
 
   // ---- Sending views ---------------------------------------------------------------------------
 
